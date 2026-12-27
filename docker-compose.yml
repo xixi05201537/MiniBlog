@@ -1,0 +1,33 @@
+services:
+  miniblog:
+    image: oven/bun:1.5.0
+    user: "1000:1000"
+    working_dir: /app
+    entrypoint: ["bun"]
+    command: ["app.js"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3210:3210"
+    environment:
+      PORT: "3210"
+      BLOG_HOST: 0.0.0.0
+      BLOG_URL: "${BLOG_URL:?Run bash install.sh first}"
+      BLOG_DATA: /data
+      BLOG_TZ: Asia/Shanghai
+      BLOG_PROXY: "${BLOG_PROXY:-}"
+      BLOG_KEY: "${BLOG_KEY:-}"
+    volumes:
+      - ./:/app:ro
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "bun", "-e", "const r=await fetch('http://127.0.0.1:3210/');process.exit(r.ok?0:1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

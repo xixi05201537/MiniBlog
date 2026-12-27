@@ -1,0 +1,1 @@
+{"id":"signature","name":"文末署名","hook":"render.content","settings":{"author":"MiniBlog"},"text":"本文由 {{author}} 撰写。","endpoints":[{"path":"/byline","fields":["author"],"write":true}]}
