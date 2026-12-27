@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 13338)
-Total output lines: 829
-
 const $=q=>document.querySelector(q), main=$('main'), box=$('dialog')
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const paths=[
@@ -319,7 +316,7 @@ function renderComments({items,total,limit,counts}){
  '<div class="empty">'+(commentQ?'没有匹配的评论':review==1?'没有待审核的评论':'暂无评论')+'</div>'
 }
 const item=(a,b)=>row('<div>'+a+'</div>'+b,'item')
-const fieldNames={blocked:'评论拦截词（逗号分隔）',filter:'可疑重复字符或大量链接送审',cover:'分享封面地址',icon:'网站图标地址',notFound:'404 页面文字',name:'博客名称',author:'作者',url:'站点根地址',intro:'首页简介',links:'首页链接',about:'关于',projects:'项目',width:'正文宽度',accent:'主题色',moderate:'新评论需要审核',suffix:'页面标题后缀'}
+const fieldNames={blocked:'评论拦截词（逗号分隔）',filter:'可疑重复字符或大量链接送审',cover:'分享封面地址',icon:'网站图标地址',notFound:'404 页面文字',name:'博客名称',author:'作者',url:'站点根地址',intro:'首页简介',links:'首页链接',about:'关于',projects:'项目',width:'正文宽度',accent:'主题色',moderate:'新评论需要审核',randomAvatar:'默认勾选随机头像',suffix:'页面标题后缀'}
 const form=(id,content,t='保存')=>`<form id="${id}">${content}<button class="primary">${t}</button></form>`
 const control=(k,v)=>{
  const label=esc(fieldNames[k]||k)
@@ -384,7 +381,94 @@ function bindStorage(cfg){
   if(up&&k!==cfg.provider){el.accessKeyId.placeholder='填写操作员名称';el.secretAccessKey.placeholder='填写操作员密码'}
   el.region.closest('label').hidden=k==='r2'||qn
   el.region.placeholder=oss?'cn-hangzhou':'自动识别'
-  el.endpoint.placeholder=up?'填写又拍云存储服务名':qn?'粘贴空间概览中的 S3 域名':k==='r2'?'粘贴 R2 S3 API 地址或账户 ID':oss?'留空…1338 tokens truncated…ML=db[kind()].map((p,i)=>{
+  el.endpoint.placeholder=up?'填写又拍云存储服务名':qn?'粘贴空间概览中的 S3 域名':k==='r2'?'粘贴 R2 S3 API 地址或账户 ID':oss?'留空自动生成 OSS 端点':'粘贴桶地址或 S3 服务端点'
+  el.virtualHostedStyle.closest('label').hidden=k!=='s3'
+  el.endpoint.required=cloud&&!oss
+  el.bucket.required=el.region.required=oss
+   $('#storageHint').textContent={local:cfg.configured?'保存后会清除云配置，原云端代理链接将暂停访问。':'图片保存在本站，无需额外配置。',s3:'粘贴 S3 服务端点或桶地址。保存时自动识别存储桶和 AWS 区域。',r2:'从 R2 控制台复制 S3 API 端点。区域和图片地址自动配置。',oss:'请在高级设置填写存储桶和区域。',qiniu:'从七牛云空间概览复制 S3 域名，自动识别空间和区域。',upyun:'使用已授权的操作员，系统自动配置又拍云上传地址。'}[k]
+  if(k===cfg.provider&&cfg.configured)$('#storageHint').textContent=up?'当前服务 · '+cfg.bucket:'当前存储桶 · '+cfg.bucket+'　'+cfg.region
+  mode()
+ }
+ f.querySelector('.presets').onchange=()=>sync(true)
+ el.endpoint.oninput=()=>{
+  resetPicker()
+  if(el.provider.value==='oss')return
+  el.bucket.value=el.region.value=''
+  if(cfg.configured&&el.provider.value===cfg.provider){
+   $('#storageHint').textContent='更换上传目标需重新填写密钥，换桶后原云端代理链接将暂停访问。'
+   if(el.publicUrl.value===cfg.publicUrl)el.publicUrl.value=''
+   mode()
+  }
+  el.virtualHostedStyle.checked=false
+ }
+ el.publicUrl.oninput=mode
+ f.addEventListener('invalid',event=>{if(details.contains(event.target))details.open=true},true)
+ sync(false)
+}
+function pickBucket(names,message){
+ const panel=$('#bucketPick'),f=$('#storage')
+ panel.hidden=false
+ panel.innerHTML=names.length?'<label>选择存储桶<select required><option value="">请选择</option>'+names.map(n=>'<option>'+esc(n)+'</option>').join('')+'<option value="_">手动输入</option></select></label>':''
+ const bucket=f.elements.bucket,picker=panel.querySelector('select')||bucket
+ if(!names.length){panel.hidden=true;f.querySelector('details').open=true;bucket.placeholder='只填写桶名'}
+ else picker.oninput=()=>{
+  if(picker.value==='_')return pickBucket([],'请填写存储桶名称后保存')
+  bucket.value=picker.value
+  $('#storageResult').textContent=''
+ }
+ bucket.closest('label').hidden=!!names.length
+ $('#storageResult').textContent=message
+ picker.focus()
+}
+function mailForm(c){
+ const input=(name,title,hint,type='text')=>`<label>${title}<input name="${name}" type="${type}" value="${esc(c[name])}" autocomplete="${type==='password'?'new-password':'off'}" placeholder="${hint}"></label>`
+ return form('mail',check('enabled','启用评论邮件通知',c.enabled)+
+ '<small>有新评论时通知站长。回复已通过的评论时，通知留下邮箱的读者。</small>'+
+ '<div class="pair">'+input('from','发件邮箱','name@example.com','email')+input('owner','站长收件邮箱','留空使用发件邮箱','email')+'</div>'+
+ input('host','SMTP 服务器','smtp.example.com')+
+ '<div class="pair"><label>加密方式<select name="secure"><option value="tls">TLS</option><option value="start" '+(c.secure?'':'selected')+'>STARTTLS</option></select></label>'+input('port','端口','465','number')+'</div>'+
+ '<div class="pair">'+input('user','SMTP 账号','留空使用发件邮箱')+input('password','授权码或应用密码',c.configured?'已保存，留空保留':'输入授权码','password')+'</div>'+
+ '<details><summary>通知模板</summary><p>可用变量 {site}、{title}、{comment}、{link}</p><label>站长通知<textarea rows="4" name="ownerTemplate">'+esc(c.ownerTemplate)+'</textarea></label><label>读者通知<textarea rows="4" name="replyTemplate">'+esc(c.replyTemplate)+'</textarea></label></details>'+btn('log','发送记录与重试','border')+
+ '<small id="mailStatus" role="status">'+esc(c.status)+(c.waiting?' · '+c.waiting+' 封待发送':'')+'</small>'+btn('testMail','发送测试邮件至已保存的站长邮箱','','disabled'.repeat(+!c.enabled)),'保存邮件设置')
+}
+function showMail(panel,c){
+ panel.innerHTML=mailForm(c)
+ const el=$('#mail').elements
+ el.secure.onchange=()=>el.port.value=el.secure.value==='tls'?465:587
+ $('#mail').oninput=()=>{panel.querySelector('[data-a=testMail]').disabled=true;$('#mailStatus').textContent='保存设置后可以发送测试邮件'}
+}
+async function settingsTab(key){
+ const storage=key==='storage',mail=key==='mail',mp=$('#mailPanel')
+ mp.hidden=!mail
+ const panel=$('#storagePanel')
+ $('#sitePanel').hidden=storage||mail
+ panel.hidden=!storage
+ for(const b of main.querySelectorAll('.tabs button')){
+  const active=b.dataset.a===key
+  b.classList.toggle('active',active)
+  b.setAttribute('aria-pressed',active)
+ }
+ if(mail&&!$('#mail')){
+  mp.textContent='加载中…'
+  const cfg=await api('/settings/mail')
+  if(mp.isConnected)showMail(mp,cfg)
+ }
+ if(storage&&!$('#storage')){
+  panel.textContent='加载中…'
+  try{
+   const cfg=await api('/settings/storage')
+   if(panel.isConnected){panel.innerHTML=storageForm(cfg);bindStorage(cfg)}
+  }catch(e){panel.textContent='加载失败，点击图片存储重试';throw e}
+ }
+}
+function other(){
+ if(tab==1||tab==2)return taxonomy()
+ if(tab==3)return comments()
+ const target=$('section')
+ if(tab==4||tab==5){
+  const theme=tab==4
+  $('.toolbar').insertAdjacentHTML('beforeend',btn('install','安装'+names[tab],'primary'))
+  target.innerHTML=db[kind()].map((p,i)=>{
    const status=p.active?'已启用':'未启用'
    return item(`<h3>${esc(p.name)} <small>${status}</small></h3><p>${esc(p.description||p.id)}</p>${(p.endpoints||[]).map(e=>'<code>GET'+(e.write?' / PATCH':'')+' /api/v1/plugins/'+esc(p.id+e.path)+'</code>').join('<br>')}`,row(
    (theme?btn('inspect:'+i,'预览'):p.active&&p.id=='analytics'?btn('stats','查看统计'):'')+
@@ -742,4 +826,3 @@ async function manage(section){
   target.innerHTML='<div class="toolset controls">'+btn('nav:11','刷新','border')+btn('testStorage','测试存储读写','border')+btn('log','邮件记录','border')+'</div><div class="metrics">'+Object.entries({'系统版本':s.version,'已运行':Math.floor(s.uptime/60)+' 分钟','进程内存':sizeText(s.rss),'数据库':sizeText(s.db),'核心文件':sizeText(s.app),'今日浏览 / 访客':db.enabled('analytics')?s.pv+' / '+s.uv:'统计未启用','响应体流量':sizeText(s.bytes),'缓存响应占比':(100*s.hits/Math.max(s.requests,1)).toFixed(1)+'%','处理耗时':(s.time/Math.max(s.requests,1)).toFixed(2)+' ms','图片存储':s.provider,'待发送邮件':s.mail.waiting,'上次备份':s.backup?.error||s.backup?.date||'暂无'}).map(([k,v])=>'<div><small>'+k+'</small><strong>'+esc(v)+'</strong></div>').join('')+'</div><p class="muted">流量按本次启动后有长度记录的响应体统计，不含协议开销。缓存占比为直接从内存返回的请求比例。</p><h3>定时发布</h3>'+ (s.plans.map(x=>item(esc(x.title)+'<p>'+esc(x.error||new Date(x.due).toLocaleString())+'</p>',btn('edit:'+x.post,'打开'))).join('')||'<p class="muted">暂无发布计划</p>')
  }
 }
-
