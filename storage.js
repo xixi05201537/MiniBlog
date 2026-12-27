@@ -251,19 +251,25 @@ export async function stage(id,local){
  const result=picture(bytes);syncMedia();return result
 }
 export async function variant(url,width,local){
- if(![640,1280].includes(width))return
+ if(!Number.isInteger(width)||width<480||width>1280)return
  const row=one('SELECT * FROM library WHERE url=?',url)
- if(!row||row.w&&row.w<=width)return
- let bytes=one('SELECT bytes FROM variants WHERE url=? AND w=?',url,width)?.bytes
+ if(!row||row.w&&row.w<width)return
+ if(![480,640,800,1280].includes(width)&&width!==row.w)return
+ const cached=one('SELECT bytes FROM variants WHERE url=? AND w=?',url,width)
+ if(cached&&!cached.bytes?.length)return
+ let bytes=cached?.bytes
  if(!bytes){
   const data=await sourceBytes(row,local)
-  if(animated(data,row.mime))return
+  // Cache a NULL marker when keeping the original is preferable.
+  const remember=value=>run('INSERT OR REPLACE INTO variants SELECT url,?,? FROM library WHERE id=? AND url=?',width,value,row.id,url)
+  if(animated(data,row.mime)){remember(null);return}
   try{
    const img=new Bun.Image(data),meta=await img.metadata()
-   if(meta.width<=width||meta.width*meta.height>52000000)return
-   bytes=await img.resize(width,Math.max(1,Math.round(width*meta.height/meta.width))).webp({quality:78}).bytes()
-   if(bytes.length>=data.length)return
-   run('INSERT OR REPLACE INTO variants VALUES(?,?,?)',url,width,bytes)
+   if(meta.width<width||meta.width*meta.height>52000000||meta.width===width&&row.mime==='image/webp')return
+   if(meta.width>width)img.resize(width,Math.max(1,Math.round(width*meta.height/meta.width)))
+   bytes=await img.webp({quality:78}).bytes()
+   if(!bytes.length||bytes.length>=data.length){remember(null);return}
+   remember(bytes)
   }catch{return}
  }
  return new Response(bytes,{headers:{'Content-Type':'image/webp','Cache-Control':'public,max-age=86400'}})

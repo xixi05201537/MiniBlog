@@ -1,5 +1,5 @@
 import {brotliCompressSync,constants} from 'node:zlib'
-import {settings,getPost,summary,labels as tags,all,db,sha,str} from './store.js'
+import {settings,getPost,one,summary,labels as tags,all,db,sha,str} from './store.js'
 import {packs,hooks} from './packages.js'
 const h=s=>Bun.escapeHTML(String(s))
 export function markdown(source){
@@ -15,8 +15,55 @@ export function searchPage(q){
 }
 const path=p=>p.slug.startsWith('/')?p.slug:(p.page?p.root?'/':'/page/':'/p/')+p.slug
 const link=p=>`<a href="${path(p)}">${h(p.title)}</a>`
+// The bundled theme marks optional blocks. Assemble them once per feature set,
+// in source order so dark mode and mobile overrides retain their precedence.
+function pageStyles(style){
+ const parts=style.replace(/[\r\n]/g,'').split(/\/\*@(\w+)\*\//),sets=new Map()
+ return content=>{
+  const flags={base:true,home:content.includes('class="home"'),archive:content.includes('class="archive"'),
+   article:content.includes('<article>'),cover:content.includes('class="post-cover"'),
+   comments:content.includes('id="comments"'),entries:content.includes('class="byline"'),
+   code:content.includes('<code'),table:content.includes('<table'),quote:content.includes('<blockquote'),
+   form:content.includes('<form'),search:content.includes('class="find"'),turn:content.includes('class="turn"'),details:content.includes('<details')}
+  const key=Object.keys(flags).filter(k=>flags[k]).join(' ')
+  if(!sets.has(key)){
+   let css=parts[0]
+   for(let i=1;i<parts.length;i+=2)if(flags[parts[i]])css+=parts[i+1]
+   sets.set(key,css)
+  }
+  return sets.get(key)
+ }
+}
+// Only generate resize URLs for images served by MiniBlog. Keep the original
+// src for clients without responsive image support or for direct CDN links.
+function imageMarkup(width){
+ const known=new Map()
+ return content=>{
+  let first=true
+  return content.replace(/<img (?:class="post-cover" )?src="([^"]+)"/g,(tag,src)=>{
+   const priority=first?' fetchpriority="high"':' loading="lazy" decoding="async"'
+   first=false
+   if(!src.startsWith('/media/')&&!src.startsWith('https://'))return tag+priority
+   if(!known.has(src)){
+    const info=one('SELECT w,h,mime FROM library WHERE url=?',src)
+    let attrs=''
+    if(info?.w>0&&info.h>0){
+     const {w,h,mime}=info
+     attrs=' width="'+w+'" height="'+h+'"'
+     if(src.startsWith('/media/')&&!src.includes('?')&&mime!=='image/gif'&&w>480){
+      const sizes=[480,800,1280].filter(n=>n<w).map(n=>src+'?w='+n+' '+n+'w')
+      if(w<=1280)sizes.push(src+(mime==='image/webp'?'':'?w='+w)+' '+w+'w')
+      attrs+=' srcset="'+sizes.join(',')+'" sizes="(max-width:560px) calc(100vw - 40px),min('+Math.min(width,w)+'px, 100vw - 48px)"'
+     }
+    }
+    known.set(src,attrs)
+   }
+   return tag+priority+known.get(src)
+  })
+ }
+}
 function archive(list,cactus=false){
- return '<ul class="archive">'+list.map(p=>`<li><time>${p.date}</time>${link(p)}${cactus&&p.cat?`<a class="cat" href="/category/${encodeURIComponent(p.cat)}">${h(p.cat)}</a>`:""}</li>`).join('')+'</ul>'
+ return '<ul class="archive">'+list.map(p=>`<li><time>${p.date}</time>${link(p)}${cactus&&p.cat?`<a class="cat" href="/category/${encodeURIComponent(p.cat)}">${h(p.cat)}</a>`:""}`).join('')+'</ul>'
 }
 const sketches=[
  'M2 19h20M3 16l6-8 6 8m-2-3 3-4 5 7M16 4a2 2 0 1 0 .1 0',
@@ -41,15 +88,15 @@ function thread(p,{moderate},cactus,n,total){
  <textarea name="text" aria-label="留言" placeholder="${rows.length?'写下你的想法…':'来写第一条评论吧…'}" rows="3" maxlength="1500" required></textarea>
  <div class="compose"><label>${icon('M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M5 20a7 6 0 0 1 14 0')}<input name="author" autocomplete="nickname" aria-label="昵称" placeholder="你的昵称" maxlength="48" required></label>
  <label class="contact">${icon('M3 5h18v14H3zM3 6l9 7 9-7')}<input type="email" autocomplete="email" name="email" aria-label="邮箱（选填）" placeholder="邮箱（选填）" maxlength="254"></label>
- <button type="submit">发表评论${icon('M5 12h14m-6-6 6 6-6 6')}</button></div><div class="privacy"><small>头像随机生成 · 有回复时邮件通知 · 邮箱不公开</small></div></form>
+ <button>发表评论${icon('M5 12h14m-6-6 6 6-6 6')}</button></div><div class="privacy">头像随机生成 · 有回复时邮件通知 · 邮箱不公开</div></form>
  ${entries?'<ol role="list">'+entries+'</ol>':''}
  ${total>20?'<div class="turn">'+(n?'<a href="'+path(p)+(n>1?'/comments/'+(n-1):'')+'#comments">较新评论</a>':'')+'<small>'+(n+1)+' / '+Math.ceil(total/20)+'</small>'+(total>(n+1)*20?'<a href="'+path(p)+'/comments/'+(n+1)+'#comments">更早评论</a>':'')+'</div>':''}</section>`
 }
 let cache=new Map()
 export const lookup=key=>cache.get(key)
-export function asset(text,type='text/html; charset=utf-8'){
+export function asset(text,type='text/html; charset=utf-8',quality=3){
  const raw=Buffer.from(text)
- const br=raw.length>800?brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:3}}):null
+ const br=raw.length>800?brotliCompressSync(raw,{params:{[constants.BROTLI_PARAM_QUALITY]:quality}}):null
  return {raw,type,br,etag:'"'+sha(raw).slice(0,24)+'"',gzip:raw.length>800?Bun.gzipSync(raw):null}
 }
 // Prepare a new snapshot before swapping it in. Reuse unchanged article responses.
@@ -80,7 +127,9 @@ function build(changed,preview,before){
  const inner=cactus?theme.layout.replace(/<svg class="desert"[\s\S]*?<\/svg>/,''):theme.layout
  const style=`:root{--accent:${theme.settings.accent||'#00885c'};--width:${Number(theme.settings.width)||680}px}`+theme.css
  if(!partial)next.set('/theme.css',asset(style,'text/css; charset=utf-8'))
+ const cssFor=cactus?pageStyles(style):null,images=imageMarkup(Number(theme.settings.width)||680)
  function page(url,title,content,post){
+  if(content.includes('<img '))content=images(content)
   const share=post?.cover||s.cover
   const full=(title?title+' | ':'')+s.name+(seo?.settings.suffix||'')
   const excerpt=(post?.body||s.intro).replace(/!\[[^\]]*\]\([^)]*\)|[#*_>]/g,'').replace(/\s+/g,' ').slice(0,150),desc=h(excerpt)
@@ -89,10 +138,10 @@ function build(changed,preview,before){
   const slots={...Object.fromEntries(Object.entries(theme.settings).map(([k,v])=>[k,h(v)])),title:h(s.name),author:h(s.author),year:new Date().getFullYear(),nav:menu.replace('href="'+url+'"','aria-current="page" href="'+url+'"'),content}
   const body=(url=='/'?theme.layout:inner).replace(/{{([\w-]+)}}/g,(_,k)=>Object.hasOwn(slots,k)?slots[k]:'')
   const pixel=has('analytics')?`<img alt="" width="1" height="1" style="position:absolute" src="/api/v1/plugins/analytics/hit?path=${encodeURIComponent(url)}">`:''
-  const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(full)}</title>${meta}${hook('render.head',post)}${s.icon?'<link rel="icon" href="'+h(s.icon)+'">':''}${cactus?'<style>'+(post?style:style.replace(/\/\*thread\*\/[\s\S]*?\/\*endthread\*\//g,''))+'</style>':'<link rel="stylesheet" href="/theme.css?v='+sha(style).slice(0,12)+'">'}<link rel="alternate" type="application/rss+xml" href="/feed.xml"><body>${body}${hook('render.footer',post)}${pixel}</body></html>`
+  const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(full)}</title>${meta}${hook('render.head',post)}${s.icon?'<link rel="icon" href="'+h(s.icon)+'">':''}${cactus?'<style>'+cssFor(content)+'</style>':'<link rel="stylesheet" href="/theme.css?v='+sha(style).slice(0,12)+'">'}<link rel="alternate" type="application/rss+xml" href="/feed.xml"><body>${body}${hook('render.footer',post)}${pixel}</body></html>`
   if(preview)return html.replace(/<link rel="stylesheet" href="\/theme.css[^"]*">/,'<style>'+style.replace(/<\/style/gi,'')+'</style>')
   const cached=cache.get(url)
-  next.set(url,cached&&cached.raw.toString()===html?cached:asset(html))
+  next.set(url,cached&&cached.raw.toString()===html?cached:asset(html,undefined,5))
  }
  if(indexes){
  const project=pages.find(p=>path(p)==='/projects')
@@ -125,15 +174,14 @@ function build(changed,preview,before){
    return page(path(p),p.title,'<h2>'+h(p.title)+'</h2>'+markdown(p.body)+legacy)
   }
   const labels=terms(p) .map(({key,name})=>`<a href="${key}">${h(name)}</a>`)
-  let count=0
   const toc=[],html=markdown(p.body).replace(/<h([23])>(.*?)<\/h[23]>/g,(_,level,text)=>{
    const id='sec-'+(toc.length+1);toc.push('<a href="#'+id+'">'+text.replace(/<[^>]*>/g,'')+'</a>')
    return '<h'+level+' id="'+id+'">'+text+'</h'+level+'>'
-  }).replace(/<img src="([^"]+)"/g,(_,src)=>'<img decoding="async" '+(count++?'loading="lazy" ':'fetchpriority="high" ')+'src="'+src+'"'+(src.startsWith('/media/')&&!src.includes('?')?' srcset="'+src+'?w=640 640w, '+src+'?w=1280 1280w" sizes="(max-width:800px) 94vw, 760px"':''))
+  })
   const i=positions.get(p.id)??-1,siblings=[writing[i+1],writing[i-1]]
   const related=[...new Set(keys(p).flatMap(k=>peers.get(k)||[]))].filter(x=>p.id!==x.id).sort((a,b)=>positions.get(a.id)-positions.get(b.id)).slice(0,3)
   const foot=i<0?'':'<div class="turn">'+siblings.map((x,j)=>x?'<a href="'+path(x)+'">'+(j?'下一篇':'上一篇')+' · '+h(x.title)+'</a>':'').join('')+'</div>'+(related.length?'<details><summary>相关文章</summary>'+related.map(link).join('')+'</details>':'')
-  const cover=p.cover?'<img class="post-cover" fetchpriority="high" src="'+h(p.cover)+'" alt="">':''
+  const cover=p.cover?'<img class="post-cover" src="'+h(p.cover)+'" alt="">':''
   const article='<article><h1>'+h(p.title)+'</h1><div class="meta">'+p.date+'　'+labels.join(' ')+'　约 '+Math.max(1,Math.ceil(p.body.length/400))+' 分钟</div>'+cover+(toc.length>=2?'<details><summary>文章目录</summary>'+toc.join('')+'</details>':'')+html+hook('render.content',p)+'</article>'+foot
   const comments=has('comments'),total=comments?all('SELECT count(*) n FROM comments WHERE post=? AND pending=0',p.id)[0].n:0
   for(let n=0;n<Math.max(1,Math.ceil(total/20));n++)page(path(p)+(n?'/comments/'+n:''),p.title,article+(comments?thread(p,comments.settings,cactus,n,total):''),p)
