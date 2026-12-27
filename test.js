@@ -290,7 +290,11 @@ try{
  await patch('/posts/'+a.id,{body:'conflict'},409)
  await page('/category/档案',404)
  assert.match(await page('/category/历史'),/历史正文/)
- assert.doesNotMatch(await page('/feed.xml'),/draft-only/)
+ const feed=await fetch(root+'/feed.xml')
+ assert.match(feed.headers.get('content-type'),/application\/rss\+xml; charset=utf-8/i)
+ const feedText=await feed.text()
+ assert.match(feedText,/历史正文/)
+ assert.doesNotMatch(feedText,/draft-only/)
  assert.match(await page('/p/safe'),/visible/)
  const saved=(await get('/export')).posts.find(x=>x.id==a.id)
  await del('/posts/'+a.id)
@@ -436,3 +440,4 @@ try{
  if(server&&server.exitCode==null)await stop()
  rmSync(folder,{recursive:true,force:true})
 }
+

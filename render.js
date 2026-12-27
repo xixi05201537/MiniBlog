@@ -137,8 +137,8 @@ function build(changed,preview,before){
   else next.delete(url)
  }
  const xml='<?xml version="1.0" encoding="UTF-8"?>'
- if(seo&&indexes)next.set('/sitemap.xml',asset(xml+'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+[...next.keys()].filter(k=>!['/theme.css','/404','/robots.txt','/feed.xml','/sitemap.xml'].includes(k)&&!k.includes('/comments/')).map(k=>'<url><loc>'+h(s.url+k)+'</loc></url>').join('')+'</urlset>','application/xml'))
- if(feed)next.set('/feed.xml',asset(xml+`<rss version="2.0"><channel><title>${h(s.name)}</title><link>${h(s.url)}/</link><description>${h(s.intro)}</description>${writing.slice(0,20).map(p=>`<item><title>${h(p.title)}</title><link>${h(s.url+path(p))}</link><description>${h(getPost(p.id).body.slice(0,300))}</description></item>`).join('')}</channel></rss>`,'application/rss+xml'))
+ if(seo&&indexes)next.set('/sitemap.xml',asset(xml+'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+[...next.keys()].filter(k=>!['/theme.css','/404','/robots.txt','/feed.xml','/sitemap.xml'].includes(k)&&!k.includes('/comments/')).map(k=>'<url><loc>'+h(s.url+k)+'</loc></url>').join('')+'</urlset>','application/xml; charset=utf-8'))
+ if(feed)next.set('/feed.xml',asset(xml+`<rss version="2.0"><channel><title>${h(s.name)}</title><link>${h(s.url)}/</link><description>${h(s.intro)}</description>${writing.slice(0,20).map(p=>`<item><title>${h(p.title)}</title><link>${h(s.url+path(p))}</link><description>${h(getPost(p.id).body.slice(0,300))}</description></item>`).join('')}</channel></rss>`,'application/rss+xml; charset=utf-8'))
  return next
 }
 export const previewTheme=id=>build(null,id)
@@ -154,3 +154,4 @@ export function publish(fn=()=>{},changed){
  return result
 }
 export {path}
+
