@@ -124,7 +124,9 @@ export async function configureStorage(body,local){
   }catch{}
  }
  if(JSON.stringify(read())!==JSON.stringify(old))fail('设置已变更，请刷新后重试',409)
+ if(old.provider!=='local')set('storageProfile/'+storageId(old),old)
  set('imageStorage',next)
+ if(next.provider!=='local')set('storageProfile/'+storageId(next),next)
  return storage()
 }
 export function objectRequest(config,key,method,body,mime){
@@ -157,13 +159,16 @@ async function save(bytes,local,cfg){
  if(!response.ok)fail('云端拒绝上传（HTTP '+response.status+'），请检查桶名、密钥和写入权限',502)
  if(cfg.publicUrl)return {url:cfg.publicUrl+'/'+key}
  const id=sha(cfg.endpoint+'/'+cfg.bucket+'/'+key)
- set('cloud/'+id,{key,mime})
+ set('storageProfile/'+storageId(cfg),cfg)
+ set('cloud/'+id,{key,mime,source:storageId(cfg)})
  return {url:'/media/cloud/'+id}
 }
 // Only serve objects uploaded through this blog, never arbitrary keys in the bucket.
 export async function cloudImage(id,method,local){
- const cfg=read(),item=/^[a-f0-9]{64}$/.test(id)&&get('cloud/'+id)
- if(!item||cfg.provider==='local'||sha(cfg.endpoint+'/'+cfg.bucket+'/'+item.key)!==id)fail('图片不存在',404)
+ const item=/^[a-f0-9]{64}$/.test(id)&&get('cloud/'+id)
+ let cfg=item&&item.source&&get('storageProfile/'+item.source)
+ if(item&&!cfg){const current=read();if(current.provider!=='local'&&sha(current.endpoint+'/'+current.bucket+'/'+item.key)===id)cfg=current;else for(const {v} of all("SELECT v FROM kv WHERE k LIKE 'storageProfile/%'")){const saved=JSON.parse(v);if(saved.provider!=='local'&&sha(saved.endpoint+'/'+saved.bucket+'/'+item.key)===id){cfg=saved;break}}}
+ if(!item||!cfg||cfg.provider==='local'||sha(cfg.endpoint+'/'+cfg.bucket+'/'+item.key)!==id)fail('图片不存在',404)
  address(cfg.endpoint,true,local)
  let res
  try{res=await objectRequest(cfg,item.key,method)}
@@ -174,9 +179,10 @@ export async function cloudImage(id,method,local){
 
 
 
-db.exec(`CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT UNIQUE,file TEXT,mime TEXT,size INTEGER,w INTEGER,h INTEGER,added TEXT,source TEXT,target TEXT);
+db.exec(`CREATE TABLE IF NOT EXISTS library(id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT UNIQUE,file TEXT,mime TEXT,size INTEGER,w INTEGER,h INTEGER,added TEXT,source TEXT,target TEXT,provider TEXT);
 CREATE TABLE IF NOT EXISTS variants(url TEXT,w INTEGER,bytes BLOB,PRIMARY KEY(url,w));
 CREATE TABLE IF NOT EXISTS aliases(url TEXT PRIMARY KEY,dest TEXT)`)
+try{db.exec('ALTER TABLE library ADD COLUMN provider TEXT')}catch{}
 export function syncMedia(){
  run("INSERT OR IGNORE INTO library(url,file,mime,size,source) SELECT '/media/'||file,file,mime,length(bytes),'local' FROM media")
  for(const {k,v} of all("SELECT k,v FROM kv WHERE k LIKE 'cloud/%'")){
@@ -196,7 +202,7 @@ export async function upload(input,local,raw=false){
  const result=await save(bytes,local,cfg)
  if(cfg.provider!==read().provider||storageId(cfg)!==storageId(read()))fail('上传过程中存储目标变更，请重试',409)
  run('DELETE FROM aliases WHERE url=?',url)
- run('INSERT OR REPLACE INTO library(url,file,mime,size,w,h,added,source,target) VALUES(?,?,?,?,?,?,?,?,?)',url,file,mime,bytes.length,width,height,stamp(),storageId(cfg),target)
+ run('INSERT OR REPLACE INTO library(url,file,mime,size,w,h,added,source,target,provider) VALUES(?,?,?,?,?,?,?,?,?,?)',url,file,mime,bytes.length,width,height,stamp(),storageId(cfg),target,cfg.provider)
  return result
 }
 export function library(){
@@ -206,7 +212,8 @@ export function library(){
   const urls=[m.url,...all ('SELECT url FROM aliases WHERE dest=?',m.url).map(x=>x.url)]
   const refs=docs.filter(p=>urls.some(url=>p.doc.includes(url)||p.copy?.includes(url))).map(p=>p.title||'#'+p.id)
   if(urls.some(url=>others.includes(url)))refs.push('站点设置、版本或回收站')
-  return {...m,refs}
+  const saved=m.source==='local'?null:get('storageProfile/'+m.source)
+  return {...m,provider:m.provider||(m.source==='local'?'local':saved?.provider||(m.source===storageId(read())?read().provider:'legacy')),refs}
  })
 }
 export function forget(ids){ 
@@ -221,10 +228,16 @@ export function forget(ids){
  }
  return {ok:true}
 }
+function configForRow(row){
+ if(row.source!=='cloud')return get('storageProfile/'+row.source)||(row.source===storageId(read())?read():null)
+ const id=row.url.startsWith('/media/cloud/')?row.url.slice('/media/cloud/'.length):''
+ const candidates=[read(),...all("SELECT v FROM kv WHERE k LIKE 'storageProfile/%'").map(x=>JSON.parse(x.v))]
+ return candidates.find(c=>c.provider!=='local'&&sha(c.endpoint+'/'+c.bucket+'/'+row.target)===id)||null
+}
 export async function sourceBytes (row,local){
  if(row.source==='local')return Buffer.from(one('SELECT bytes FROM media WHERE file=?',row.file)?.bytes||fail('缺少本地图片',404))
- const cfg=read()
- if(cfg.provider==='local'||(row.source==='cloud'?row.url!=='/media/cloud/'+sha(cfg.endpoint+'/'+cfg.bucket+'/'+row.target):row.source!==storageId(cfg)))fail('请先连接图片原存储桶',409)
+ const cfg=configForRow(row)
+ if(!cfg||cfg.provider==='local'||(row.url.startsWith('/media/cloud/')&&row.url!=='/media/cloud/'+sha(cfg.endpoint+'/'+cfg.bucket+'/'+row.target)))fail('图片原存储配置不可用，请重新连接该存储桶',409)
  address(cfg.endpoint,true,local)
  const res=await objectRequest(cfg,row.target,'GET')
  if(!res.ok)fail('读取云图片失败',502)

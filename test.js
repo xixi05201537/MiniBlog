@@ -235,6 +235,7 @@ try{
   const photo=await post('/media',pic,200,'application/octet-stream') 
   assert(photo.url.startsWith('/media/cloud/'))
   const remote=(await get('/media')).find(m=>m.url===photo.url)
+  assert.equal(remote.provider,'s3')
   assert.equal((await post('/media/'+remote.id+'/stage')).url,media.url)
   const response=await fetch(root+photo.url)
   assert.equal(response.headers.get('content-type'),'image/gif')
@@ -248,7 +249,7 @@ try{
   buckets=[]
   assert.deepEqual((await patch(storage,{...keys,bucket:''},409)).error.buckets,[])
   await patch(storage,{...keys,bucket:'manual'})
-  await page(photo.url,404)
+  await page(photo.url,200)
   await patch(storage,{...keys,bucket:'auto-bucket'})
   await page(photo.url,200)
   await patch('/backups',{cloud:true})
