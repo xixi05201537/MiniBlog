@@ -277,13 +277,13 @@ export function swapMedia(id,dest){
   if(!p.doc.includes(row.url)&&!p.copy?.includes(row.url))continue
   const replace=str=>{
    if(!str)return null
-   const doc=JSON.parse(str);doc.body=doc.body.replaceAll(row.url,dest);return JSON.stringify(doc)
+   const doc=JSON.parse(str);doc.body=doc.body.replaceAll(row.url,dest);if(doc.cover)doc.cover=doc.cover.replaceAll(row.url,dest);return JSON.stringify(doc)
   }
-  run('INSERT INTO versions(post,rev,doc) VALUES(?,?,?)',p.id,Date.now(),p.copy||p.doc)
+  if(JSON.parse(p.copy||p.doc).body.includes(row.url))run('INSERT INTO versions(post,rev,doc) VALUES(?,?,?)',p.id,Date.now(),p.copy||p.doc)
   run('UPDATE posts SET doc=?,copy=?,updated=max(updated+1,?) WHERE id=?',replace(p.doc),replace(p.copy),Date.now(),p.id)
  }
  const site=settings()
- for(const key of ['about','intro','projects','links','icon','cover','notFound'])if(site[key])site[key]=site[key].replaceAll(row.url,dest)
+ for(const key of ['about','intro','homeProjects','projects','links','icon','cover','notFound'])if(site[key])site[key]=site[key].replaceAll(row.url,dest)
  set('settings',site)
  if(row.url.startsWith('/media/')){
   run('UPDATE aliases SET dest=? WHERE dest=?',dest,row.url)

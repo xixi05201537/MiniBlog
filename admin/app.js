@@ -30,12 +30,12 @@ const icon=i=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 const btn=(a,t,c='',attr='')=>`<button type="button" data-a="${a}" class="${c}" ${attr}>${t}</button>`
 const row=(s,c='')=>`<div class="row ${c}">${s}</div>`
 const field=(k,l,v='')=>`<label>${l}<input name="${k}" value="${esc(v)}" maxlength="80"></label>`
-const names=['文章','分类','标签','评论','主题','插件','站点设置','API 访问','媒体库','回收站','备份','系统状态']
+const names=['文章','分类','标签','评论','主题','插件','站点设置','API 访问','媒体库','回收站','备份','系统状态','页面管理','导航管理','操作日志']
 let db,tag='',commentQ='',review=0
 let tab=0,filter=0,q='',cat='',page=1,reverse=false,edit,timer,autosave
 const base='/api/v1'
 async function api(url,method='GET',body){
- const headers={},file=body instanceof File
+ const headers={'X-MiniBlog':'admin'},file=body instanceof File
  if(body!==undefined)headers['Content-Type']=file?(url=='/media'?'application/octet-stream':'application/zip'):'application/json'
  const r=await fetch(base+url,{method,headers,body:file?body:JSON.stringify(body)})
  const result=await r.json().catch(()=>null)
@@ -84,21 +84,23 @@ function modal(s){
 const cats=()=>db.terms[0].map(t=>t.name)
 const tagsOf=p=>[...new Set(p.tags.split(/[,，\s]+/).filter(Boolean))]
 const tags=()=>db.terms[1].map(t=>t.name)
-const menuIcons=[0,15,1,2,3,4,5,6,22,7,16,14]
+const menuIcons=[0,15,1,2,3,4,5,6,22,7,16,14,11,20,12]
 const search=(label,value)=>`<label class="search">${icon(9)}<input type="search" placeholder="${label}" aria-label="${label}" value="${esc(value)}"><kbd>/</kbd></label>`
 const switcher=(labels,groups,current,action)=>labels.map((name,i)=>btn(action+':'+i,name+'<span>'+groups[i]+'</span>','tab '+(current==i?'active':''),'aria-pressed="'+(current==i)+'"')).join('')
 const root=document.documentElement
 for(const key of ['fold','compact'])root.classList.toggle(key,localStorage[key]=='1')
 const density=()=>btn('compact',icon(12),'density','title="切换列表密度" aria-label="紧凑模式" aria-pressed="'+root.classList.contains('compact')+'"')
 function show(i=tab){
+ if(i!==tab){listPage=1;keyword='';mediaFilter=0;logFilter='';logMethod='';logBefore=0}
  generation++;clearTimeout(searchTimer);tab=i;edit=null;document.body.className=''
- const sections={0:'内容',4:'外观与扩展',6:'系统',8:'管理'},pending=db.pending
+ const sections={0:'内容',4:'外观与扩展',6:'系统'},pending=db.pending
  $('aside').innerHTML=`<strong>${logo}<span>MiniBlog</span>${btn('fold',icon(11),'','aria-label="切换侧栏"')}</strong>`+
- names.map((x,j)=>(sections[j]?'<small>'+sections[j]+'</small>':'')+btn('nav:'+j,icon(menuIcons[j])+'<span>'+x+'</span>'+(j==3&&pending?'<small>'+pending+'</small>':''),tab==j?'on':'','title="'+x+'" aria-label="'+x+'"'+(tab==j?' aria-current="page"':''))).join('')+
+ [0,12,1,2,3,8,9,4,5,13,6,7,10,11,14].map(j=>{const x=names[j];return (sections[j]?'<small>'+sections[j]+'</small>':'')+btn('nav:'+j,icon(menuIcons[j])+'<span>'+x+'</span>'+(j==3&&pending?'<small>'+pending+'</small>':''),tab==j?'on':'','title="'+x+'" aria-label="'+x+'"'+(tab==j?' aria-current="page"':''))}).join('')+
  '<div class="space"></div>'+btn('site',icon(10)+'<span>预览博客</span>','','title="预览博客"')+`<div class="user row"><b>${esc(Array.from(db.author)[0])}</b><div>${esc(db.author)}<small>${esc(db.name)}</small></div>${btn('logout','退出')}</div>`
- main.innerHTML=row('<h1>'+names[i]+'</h1>'+(i==0?search('搜索文章',q)+btn('new',icon(8)+'写文章','primary'):''),'toolbar')+'<section></section>'
+ main.innerHTML=row('<h1>'+names[i]+'</h1>'+(i==0||i===12?search(i?'搜索页面':'搜索文章',q)+btn('new',icon(8)+(i?'新建页面':'写文章'),'primary'):''),'toolbar')+'<section></section>'
+ if(i===12){$('section').before(tools());$('section').innerHTML='<div id="list"></div>';$('.search input').oninput=e=>{q=e.target.value;page=1;delay(list)};return list()}
  if(i>=8)return manage(i).catch(report)
- if(i)return other()
+ if(i){other();paginateItems();return}
  if(!cats().includes(cat))cat=''
  if(!tags().includes(tag))tag=''
  const choose=`<label class="choose">${icon(14)}<select aria-label="分类"><option value="">全部分类</option>${cats().map(x=>`<option ${x==cat?'selected':''}>${esc(x)}</option>`).join('')}</select></label>`
@@ -126,12 +128,13 @@ function pager(total,n,size,action){
 }
 function loadPage(isComment){
  clearTimeout(searchTimer)
- const seq=++generation,size=root.classList.contains('compact')?14:11
+ const seq=++generation,size=10
  const n=isComment?reviewPage:page
  const params=new URLSearchParams({offset:(n-1)*size,limit:size,q:isComment?commentQ:q})
  if(isComment){
   if(review)params.set('pending',review===1?1:0)
  }else{
+  params.set('page',tab===12?1:0)
   if(filter)params.set('live',filter===1?1:0)
   for(const [k,v] of Object.entries({view:'summary',tag,cat,order:reverse?'asc':'desc'}))if(v)params.set(k,v)
  }
@@ -155,9 +158,10 @@ function commentList(){loadPage(true)}
 const selectBox=(id,label)=>`<input type="checkbox" value="${id}" aria-label="${esc(label)}">`
 function renderList({items:data,total,limit,counts}){
  db.posts=data
+ const pages=tab===12
  const tabs=()=>$('.tabs').innerHTML=switcher(['全部','已发布','草稿'],counts,filter,'filter')
  tabs()
- $('#list').innerHTML=`<div class="grid head">${selectBox(0,'全选本页')}<span>文章标题</span><span class="extra">分类</span><span class="extra">标签</span><span>状态</span>${btn('sort','更新时间 '+(reverse?'↑':'↓'))}</div>`+
+ $('#list').innerHTML=`<div class="grid head">${selectBox(0,'全选本页')}<span>${pages?'页面标题':'文章标题'}</span><span class="extra">分类</span><span class="extra">标签</span><span>状态</span>${btn('sort','更新时间 '+(reverse?'↑':'↓'))}</div>`+
  data.map(p=>`<div class="grid entry">
  ${selectBox(p.id,'选择 '+p.title)}
  ${btn('edit:'+p.id,esc(p.title||'无标题草稿')+(p.pin?icon(13):''),'link','title="'+esc(p.title)+'"')}
@@ -165,7 +169,15 @@ function renderList({items:data,total,limit,counts}){
  <span class="state ${p.live&&!p.modified?'':'pending'}">${p.live?(p.modified?'有修改':'已发布'):'草稿'}</span>
  <time>${esc(p.date)}</time>${btn('more:'+p.id,'•••','more','aria-label="更多操作"')}</div>`).join('')+
  pager(total,page,limit,'page:')
- if(!data.length)$('#list').innerHTML='<div class="empty">没有符合条件的文章'+btn('reset','清除筛选','border')+'</div>'
+ if(pages){
+  const fields=main.querySelectorAll('.head .extra');fields[0].textContent='路径';fields[1].remove()
+  main.querySelectorAll('.grid').forEach((r,j)=>{
+   r.classList.add('pageRow')
+   if(!j)return
+   const x=data[j-1],el=r.querySelector('.extra');el.nextElementSibling.remove();el.textContent=(x.root?'/':'/page/')+x.slug;el.title=el.textContent
+  })
+ }
+ if(!data.length)$('#list').innerHTML='<div class="empty">没有符合条件的内容'+btn('reset','清除筛选','border')+'</div>'
  $('#list').onchange=e=>{
   const all=$('.head input'),boxes=[...main.querySelectorAll('.entry input')]
   if(e.target===all)for(const el of boxes)el.checked=all.checked
@@ -211,7 +223,7 @@ async function uploadImages(t,files){
  }
 }
 function editor(p){
- edit={...(p?.copy||p||{title:'',tags:'',cat:'',body:''}),id:p?.id,revision:p?.revision,live:p?.live}
+ edit={...(p?.copy||p||{title:'',tags:'',cat:'',body:'',page:tab===12,root:tab===12}),id:p?.id,revision:p?.revision,live:p?.live}
  document.body.className='edit'
  main.innerHTML=row(btn('back','←　文章')+'<small id="saved">'+(p?.copy?'已恢复修改':p?'已保存':'新草稿')+'</small>'+row(btn('rescue','导出草稿','','hidden')+btn('meta',icon(11),'','title="切换文章设置" aria-label="切换文章设置"')+btn('preview','预览','border')+btn('publish',p?.live?'更新文章':'发布文章','primary')),'editbar')+
  `<div class="workspace"><div class="paper"><div id="write"><input aria-label="文章标题" class="title" name="title" maxlength="160" value="${esc(edit.title)}" placeholder="文章标题">
@@ -221,12 +233,20 @@ function editor(p){
  ${row('<small>Markdown</small><small id="count"></small>','count')}</div>
  <div class="info"><h2>文章设置</h2>
  <div class="toolset">${btn('history','历史版本','border')+btn('split','实时预览','border')+btn('full','沉浸写作','border')+btn('markdown','导出 MD','border')+btn('plan','定时发布','border')}</div>
- <label>分类<input name="cat" list="cats" placeholder="选择或新建分类" value="${esc(edit.cat)}" maxlength="80"></label>
+ ${edit.page?'':`<label>分类<input name="cat" list="cats" placeholder="选择或新建分类" value="${esc(edit.cat)}" maxlength="80"></label>
  <datalist id="cats">${cats().map(c=>'<option value="'+esc(c)+'">').join('')}</datalist>
- <label>标签<input name="tags" maxlength="500" value="${esc(edit.tags)}" placeholder="用空格或逗号分隔"></label><div id="chips"></div>
+ <label>标签<input name="tags" list="tagList" maxlength="500" value="${esc(edit.tags)}" placeholder="用空格或逗号分隔"></label><datalist id="tagList">${tags().map(t=>'<option value="'+esc(t)+'">').join('')}</datalist><div id="chips"></div>
  <label>固定链接<input name="slug" maxlength="96" value="${esc(edit.slug)}" placeholder="留空自动生成"></label>
- ${check('pin','置顶文章',edit.pin)+check('page','独立页面，列在关于页',edit.page)}
+ ${check('pin','置顶文章',edit.pin)}`}
  </div></div>`
+ if(edit.page){
+  for(const el of main.querySelectorAll('.editbar button,.info h2'))el.textContent.includes('文章')&&(el.textContent=el.textContent.replace('文章','页面'))
+  $('.title').placeholder='页面标题';$('.title').setAttribute('aria-label','页面标题')
+  $('.info').insertAdjacentHTML('beforeend','<label>页面路径<input maxlength="96" name="slug" placeholder="如 links" value="'+esc(edit.slug)+'"></label><small>'+(edit.root?'/':'/page/')+'路径名，留空自动生成</small>')
+ }else{
+  $('.info').insertAdjacentHTML('beforeend','<label>文章头图（可选）<input name="cover" value="'+esc(edit.cover)+'" placeholder="粘贴图片链接或上传"></label><img id="coverPreview" alt="头图预览">'+row(btn('coverUpload','上传头图','border')+btn('coverClear','移除头图')))
+  showCover()
+ }
  const area=$('#write textarea')
  area.onpaste=pasteImages
  area.ondragover=e=>e.preventDefault()
@@ -235,12 +255,19 @@ function editor(p){
  for(const el of main.querySelectorAll('[name]'))el.oninput=()=>{edit[el.name]=el.type=='checkbox'?el.checked:el.value;draft()}
  chips();count()
 }
+function showCover(){
+ const img=$('#coverPreview');if(!img)return
+ img.hidden=!/^(https:\/\/|\/(?!\/))/i.test(edit.cover||'')
+ if(!img.hidden)img.src=edit.cover
+ $('[data-a=coverClear]').disabled=!edit.cover
+}
 function chips(){
+ if(!$('#chips'))return
  $('#chips').innerHTML=tagsOf(edit).map((t,i)=>btn('chip:'+i,esc(t)+' ×','','aria-label="移除标签 '+esc(t)+'"')).join('')
 }
 function count(){$('#count').textContent=edit.body.replace(/\s/g,'').length+' 字 · 约 '+Math.max(1,Math.ceil(edit.body.length/400))+' 分钟'}
 let queue=Promise.resolve(),dirty=false,change=0
-const draftKey=id=>'mini.offline.'+(id||'new')
+const draftKey=id=>'mini.offline.'+(id||(tab===12?'page':'new'))
 let liveTimer
 function draft(){
  try{localStorage.setItem(draftKey(edit.id),JSON.stringify(edit))}catch{notify('本机存储不足，请导出草稿')}
@@ -249,7 +276,7 @@ function draft(){
   const view=$('#view'),n=change
   try{const html=await preview(edit);if(n===change&&view?.isConnected)view.innerHTML=html}catch{if(view)view.textContent='恢复网络后可预览'}
  },350)
- chips();count();dirty=true;change++
+ if($('#coverPreview')?.getAttribute('src')!==edit.cover)showCover();chips();count();dirty=true;change++
  $('#saved').textContent='尚未保存'
  clearTimeout(autosave)
  autosave=setTimeout(()=>flush().catch(report),700)
@@ -261,8 +288,8 @@ function flush(publish=false){
   if(!current||current!==edit||!dirty&&!publish)return
   if(version!=change)return
   $('#saved').textContent='保存中…'
-  const {title,body,cat,tags,slug,pin,page,revision}=current
-  const data={title,body,cat,tags,slug,pin,page,revision,draft:!publish,live:publish}
+  const {title,body,cat,tags,slug,pin,page,root,cover,revision}=current
+  const data={title,body,cat,tags,slug,pin,page,root,cover,revision,draft:!publish,live:publish}
   const result=await (current.id?patch('/posts/'+current.id,data):post('/posts',data))
   if(version===change||!current.id)localStorage.removeItem(draftKey(current.id))
   current.id=result.id;if(version!==change)localStorage.setItem(draftKey(current.id),JSON.stringify(current));current.revision=result.revision
@@ -279,15 +306,32 @@ window.onbeforeunload=e=>{if(dirty||uploading||leaving){e.preventDefault();e.ret
 const check=(k,t,v)=>`<label class="check"><input type="checkbox" name="${k}" ${v?'checked':''}>${t}</label>`
 async function preview(p){
  const {html}=await post('/preview',{body:p.body})
- return `<article><h1>${esc(p.title)}</h1><small>${esc(db.author)}　${esc(p.cat)}</small>${html}</article>`
+ return `<article><h1>${esc(p.title)}</h1>${p.cover?'<img src="'+esc(p.cover)+'" alt="">':''}<small>${esc(db.author)}　${esc(p.cat)}</small>${html}</article>`
 }
+let listPage=1,keyword='',mediaFilter=0,logFilter='',logMethod='',logBefore=0
+const segment=items=>{
+ listPage=Math.min(listPage,Math.max(1,Math.ceil(items.length/10)))
+ return items.slice((listPage-1)*10,listPage*10)
+}
+function table(type,head,rows,total){
+ return '<div class="tableWrap"><table class="records '+type+'"><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(cols=>'<tr>'+cols.map(c=>'<td>'+c+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'+(rows.length?'':'<div class="empty">暂无匹配记录</div>')+pager(total,listPage,10,'listPage:')
+}
+function toolbar(actions,placeholder,fn){
+ $('.toolbar').innerHTML='<h1>'+names[tab]+'</h1>'+(placeholder?search(placeholder,keyword):'')+actions
+ if(placeholder)$('.search input').oninput=e=>{keyword=e.target.value.trim();listPage=1;fn()}
+}
+const matches=(...values)=>values.join(' ').toLowerCase().includes(keyword.toLowerCase())
+const termPath=()=>'/taxonomy/'+(tab===1?'category':'tag')
 function taxonomy(){
- const byTag=tab==2,groups=db.terms[tab-1]
- $('section').innerHTML=groups.length?'<div class="terms head"><span>'+names[tab]+'名称</span><span>文章数</span><span>最近更新的文章</span></div>'+
- groups.map(({name,count,id,title},i)=>`<div class="terms entry">
- ${btn((byTag?'tag:':'cat:')+i,(byTag?'# ':'')+esc(name),'link')}
- <span>${count} 篇</span>${btn('edit:'+id,esc(title||'无标题草稿'),'link')}</div>`).join(''):
- '<p class="empty">编辑文章时可添加'+names[tab]+'。</p>'
+ const name=names[tab],groups=db.terms[tab-1]
+ toolbar(btn('termNew',icon(8)+'新增'+name,'primary'),'搜索'+name,renderTerms);renderTerms()
+}
+function renderTerms(){
+ const groups=db.terms[tab-1],items=groups.filter(t=>matches(t.name))
+ $('section').innerHTML=table('termTable',[names[tab]+'名称','文章数','最近更新的文章','操作'],segment(items).map(t=>{
+  const i=groups.indexOf(t)
+  return [btn((tab===2?'tag:':'cat:')+i,esc(t.name),'link'),t.count+' 篇',t.id?btn('edit:'+t.id,esc(t.title||'无标题草稿'),'link'):'—',row(btn('termEdit:'+i,'重命名')+btn('termDelete:'+i,'删除'),'actions')]
+ }),items.length)
 }
 function comments(){
  if(!db.enabled('comments')){
@@ -316,12 +360,12 @@ function renderComments({items,total,limit,counts}){
  '<div class="empty">'+(commentQ?'没有匹配的评论':review==1?'没有待审核的评论':'暂无评论')+'</div>'
 }
 const item=(a,b)=>row('<div>'+a+'</div>'+b,'item')
-const fieldNames={blocked:'评论拦截词（逗号分隔）',filter:'可疑重复字符或大量链接送审',cover:'分享封面地址',icon:'网站图标地址',notFound:'404 页面文字',name:'博客名称',author:'作者',url:'站点根地址',intro:'首页简介',links:'首页链接',about:'关于',projects:'项目',width:'正文宽度',accent:'主题色',moderate:'新评论需要审核',randomAvatar:'默认勾选随机头像',suffix:'页面标题后缀'}
+const fieldNames={homeProjects:'首页项目摘要（留空同步项目页）',blocked:'评论拦截词（逗号分隔）',filter:'可疑重复字符或大量链接送审',cover:'分享封面地址',icon:'网站图标地址',notFound:'404 页面文字',name:'博客名称',author:'作者',url:'站点根地址',intro:'首页简介',links:'首页链接',about:'关于',projects:'项目',width:'正文宽度',accent:'主题色',moderate:'新评论需要审核',randomAvatar:'默认勾选随机头像',suffix:'页面标题后缀'}
 const form=(id,content,t='保存')=>`<form id="${id}">${content}<button class="primary">${t}</button></form>`
 const control=(k,v)=>{
  const label=esc(fieldNames[k]||k)
  if(typeof v=='boolean')return check(k,label,v)
- if(['about','projects','intro','links'].includes(k))return `<label>${label} · Markdown<textarea name="${k}" rows="3">${esc(v)}</textarea></label>`
+ if(['about','projects','homeProjects','intro','links'].includes(k))return `<label>${label} · Markdown<textarea name="${k}" rows="3">${esc(v)}</textarea></label>`
  return `<label>${label}<input type="${typeof v=='number'?'number':k=='accent'?'color':'text'}" name="${k}" value="${esc(v)}"></label>`
 }
 const kind=()=>tab==4?'themes':'extensions'
@@ -477,7 +521,7 @@ function other(){
    (theme&&p.active?'':btn('toggle:'+i,p.active?'停用':'启用','border'))))
   }).join('')+'<p class="muted">可安装 JSON 或 ZIP 格式的 MiniBlog 扩展。请仅使用可信来源。</p>'
  }else if(tab==6){
-  target.innerHTML=row(row(btn('general','站点资料','tab active','aria-pressed="true"')+btn('storage','图片存储','tab','aria-pressed="false"')+btn('mail','邮件通知','tab','aria-pressed="false"'),'tabs'),'tools')+'<div id="mailPanel" hidden></div><div id="storagePanel" hidden></div><div id="sitePanel">'+form('site',['name','author','url','intro','links','about','projects','cover','icon','notFound'].map(k=>control(k,db[k])).join(''),'保存设置')+
+  target.innerHTML=row(row(btn('general','站点资料','tab active','aria-pressed="true"')+btn('storage','图片存储','tab','aria-pressed="false"')+btn('mail','邮件通知','tab','aria-pressed="false"'),'tabs'),'tools')+'<div id="mailPanel" hidden></div><div id="storagePanel" hidden></div><div id="sitePanel">'+form('site',['name','author','url','intro','links','homeProjects','cover','icon','notFound'].map(k=>control(k,db[k])).join(''),'保存设置')+
   row(btn('rebuild','重建页面','border')+btn('export','导出数据','border')+btn('import','导入文章','border')+btn('mdImport','导入 Markdown','border')+btn('mdExport','导出 Markdown','border')+btn('password','修改密码','border'),'options')+
   row(btn('snapshot','下载内容快照','border')+btn('restore','恢复内容快照','border'),'options')+
   '<p class="muted">快照含文章、评论、本地图片和站点资料。云端图片需单独备份。超过 5 MiB 或需备份插件与账户，请停服使用 backup.js。</p></div>'
@@ -504,6 +548,17 @@ function reset(category='',label=''){q='';cat=category;tag=label;reverse=false;f
 async function submit(e){
  const f=e.target,v=Object.fromEntries(new FormData(f))
  switch(f.id){
+ case 'termForm':{
+  if(v.original)await patch(termPath(),{name:v.original,next:v.name})
+  else await post(termPath(),{name:v.name})
+  keyword='';listPage=1;box.close();await refresh();return
+ }
+ case 'menuForm':{
+  const items=db.menu.slice(),index=Number(f.dataset.index)
+  const target=v.kind==='url'?{url:v.dest}:v.kind==='cat'?{cat:v.dest}:{post:Number(v.dest)}
+  items[index]={...target,name:v.name,visible:!!v.visible}
+  await saveMenu(items);box.close();return
+ }
  case 'login':
   if('confirm'in v){
    if(v.password!==v.confirm)throw Error('两次输入的密码不一致')
@@ -588,13 +643,14 @@ async function leave(publish){
   if(publish){edit.live=true;$('#saved').textContent='已发布'}
   await load()
   if(dirty||version!==change)return notify('内容有变化，请重新保存')
-  if(publish){reset();notify('文章已发布')}
+  if(publish){const isPage=edit.page;if(isPage){page=1;q='';filter=0;show(12)}else reset();notify(isPage?'页面已发布':'文章已发布')}
   else show()
  }finally{main.inert=false;leaving=false}
 }
 async function click(e){
  if(leaving)return
  const b=e.target.closest('[data-a]')
+ const toggle=b&&b===dropAnchor;closeDrop();if(toggle)return
  if(document.body.classList.contains('open')&&!e.target.closest('aside')){
    document.body.classList.remove('open');return
  }
@@ -612,7 +668,7 @@ async function click(e){
  case 'clear':list();break
  case 'bulk':{
   const ids=[...main.querySelectorAll('.entry input:checked')].map(x=>x.value)
-  if(!ids.length||!confirm('移到回收站共 '+ids.length+' 篇文章？无法恢复。'))return
+  if(!ids.length||!confirm('将选中的 '+ids.length+' 项移至回收站？可恢复为草稿。'))return
   try{for(const id of ids)await remove('/posts/'+id)}
   finally{await refresh()}
   break
@@ -622,12 +678,38 @@ async function click(e){
  case 'testStorage':{const r=await post('/status/storage');notify(r.clean===false?'读写成功，测试对象未能删除':'存储测试通过');break}
  case 'backupNow':b.disabled=true;try{notify('正在生成并校验备份');await post('/backups');await manage(10);notify('备份完成')}finally{b.disabled=false}break
  case 'verify':dialogForm('校验与恢复','verify','<input type="hidden" name="name" value="'+esc(db.archiveFiles[i].name)+'"><label>备份密码<input type="password" name="password" placeholder="留空使用已保存的密码"></label>','开始校验');break
+ case 'itemPage':listPage=i;paginateItems();break
+ case 'listPage':listPage=i;if(tab===8)renderMedia();else if(tab===13)renderMenu();else if(tab===14)await renderLogs();else renderTerms();break
+ case 'logRefresh':listPage=1;logBefore=0;await renderLogs();break
+ case 'termNew':case 'termEdit':{
+  const name=db.terms[tab-1][i]?.name||''
+  dialogForm((name?'重命名':'新增')+names[tab],'termForm','<input type="hidden" name="original" value="'+esc(name)+'">'+field('name',names[tab]+'名称',name),'保存');$('#termForm [name=name]').select();break
+ }
+ case 'termDelete':{
+  const t=db.terms[tab-1][i]
+  if(confirm('删除“'+t.name+'”并移除关联？会保留所有文章。')){await api(termPath(),'DELETE',{name:t.name});await refresh()}
+  break
+ }
+ case 'navAdd':case 'navEdit':editMenu(a==='navAdd'?db.menu.length:i);break
+ case 'navUp':case 'navDown':await reorder(i,i+(a==='navUp'?-1:1));break
+ case 'navDelete':if(confirm('移除这个导航链接？关联内容会保留。'))await saveMenu(db.menu.filter((_,j)=>i!==j));break
+ case 'navToggle':await saveMenu(db.menu.map((t,j)=>i===j?{...t,visible:!t.visible}:t));break
+ case 'mediaConfig':show(6);await settingsTab('storage');break
+ case 'mediaFilter':mediaFilter=i;listPage=1;renderMedia();break
+ case 'cancelMedia':renderMedia();break
+ case 'copyURL':case 'copyMD':{
+  const url=new URL(db.media[i].url,db.url||location.origin).href,value=a==='copyMD'?'![]('+url+')':url
+  try{await navigator.clipboard.writeText(value);notify('已复制'+(a==='copyMD'?' Markdown':'图片链接'))}
+  catch{modal(['复制图片链接','<textarea readonly>'+esc(value)+'</textarea>']);box.querySelector('textarea').select()}
+  break
+ }
+ case 'imageMore':dropdown(b,btn('copyMD:'+i,'复制 Markdown')+btn('replace:'+i,'替换图片'));break
  case 'addImage':filePicker(imageTypes,async files=>{for(const f of files)await post('/media',f);await manage(8)},true);break
  case 'replace':filePicker(imageTypes,async f=>{const m=db.media[i];if(!confirm('替换本站使用此图的全部文章？云端旧直链不会在站外改变。'))return;const r=await post('/media',f);await post('/media/'+m.id+'/replace',r);await manage(8)});break
  case 'stage':case 'move':case 'clean':{
-  const ids=[...main.querySelectorAll('.photo input:checked')].map(el=>+el.value)
+  const ids=[...main.querySelectorAll('.mediaTable td input:checked')].map(el=>+el.value)
   if(!ids.length)return notify('请先选择图片')
-  if(a!=='stage'&&!confirm((a==='clean'?'移除未引用的图片记录和本地文件':'迁移图片并更新文章链接')+'，共 '+ids.length+' 张？'))return
+  if(a!=='stage'&&!confirm((a==='clean'?'移除未引用的图片记录和本地文件，保留云端原件':'迁移图片并更新文章链接')+'，共 '+ids.length+' 张？'))return
   b.disabled=true
   try{if(a==='clean')await post('/media/cleanup',{ids});else for(const id of ids)await post('/media/'+id+'/'+a);notify('已完成 '+ids.length+' 张')}finally{await manage(8)}break
  }
@@ -652,8 +734,8 @@ async function click(e){
   $('#answer textarea').focus();break
  }
  case 'menu':document.body.classList.add('open');break
- case 'nav':if(i==3)await load();if(i==0)reset();else show(i);break
- case 'reset':reset();break
+ case 'nav':if(i===12){q=tag=cat='';page=1;filter=0;reverse=false}if([1,2,3,13].includes(i))await load();if(i==0)reset();else show(i);break
+ case 'reset':if(tab===12){q='';filter=0;page=1;show()}else reset();break
  case 'filter':filter=i;page=1;list();break
  case 'sort':reverse=!reverse;page=1;list();break
  case 'prev':page--;list();break
@@ -670,14 +752,10 @@ async function click(e){
  case 'history':{
   await flush();if(!edit.id)return notify('还没有历史版本')
   const list=await api('/posts/'+edit.id+'/versions')
-  modal(['历史版本',list.map(v=>item('<strong>'+esc(v.doc.title||'未命名')+'</strong><p>'+new Date(v.rev).toLocaleString()+'</p>',btn('compare:'+v.id,'对比'))).join('')||'暂无旧版本'])
-  break
+  db.history=list;historyList(1);break
  }
- case 'compare':{
-  const v=(await api('/posts/'+edit.id+'/versions')).find(x=>x.id===i)
-  if(!v)return notify('版本已更新，请重新选择')
-  modal(['版本对比','<div class="diff">'+[v.doc,edit].map((x,k)=>'<div><b>'+(k?'当前':'历史')+' · '+esc(x.title)+'</b><pre>'+esc(x.body)+'</pre></div>').join('')+'</div>'+btn('revert:'+i,'恢复到草稿','primary')]);break
- }
+ case 'histPage':historyList(i);break
+ case 'compare':compareVersion(db.history.find(v=>v.id===i));break
  case 'revert':await flush();editor(await post('/posts/'+edit.id+'/versions/restore',{version:i,revision:edit.revision}));break
  case 'split':{
   const active=$('.paper').classList.toggle('split');$('#view').hidden=!active;$('#write').hidden=false
@@ -691,8 +769,8 @@ async function click(e){
   dialogForm('定时发布','schedule','<small>按本机时间发布届时的最新草稿</small>'+(plan?'<p>'+new Date(plan.due).toLocaleString()+esc(plan.error||'')+'</p>'+btn('unschedule','取消计划'):'')+'<label>发布时间<input type="datetime-local" required name="due"></label>','保存计划');break
  }
  case 'unschedule':await patch('/posts/'+edit.id+'/schedule',{due:0});notify('已取消');break
- case 'more':modal([esc(p.title||'无标题草稿'),btn('edit:'+i,'编辑文章')+btn('read:'+i,'预览')+(p.live?btn('undo:'+i,'撤回为草稿'):'')+btn('delete:'+i,'删除文章','danger')]);break
- case 'delete':modal(['删除文章？','<p>可从回收站恢复为草稿。</p>'+btn('confirm:'+i,'确认删除','danger')]);break
+ case 'more':dropdown(b,btn('edit:'+i,p.page?'编辑页面':'编辑文章')+btn('read:'+i,'预览')+(p.live?btn('undo:'+i,'撤回为草稿'):'')+btn('delete:'+i,p.page?'删除页面':'删除文章','danger'));break
+ case 'delete':modal([p.page?'删除页面？':'删除文章？','<p>可从回收站恢复为草稿。</p>'+btn('confirm:'+i,'确认删除','danger')]);break
  case 'confirm':await remove('/posts/'+i);await refresh();break
  case 'undo':await patch('/posts/'+i,{revision:p.revision,live:false});await refresh();break
  case 'new':case 'edit':{
@@ -719,6 +797,12 @@ async function click(e){
  t.setRangeText(mark+t.value.slice(s,end)+(i==5?'](https://)':i%2?mark:''),s,end)
  t.focus();t.setSelectionRange(s+mark.length,end+mark.length);edit.body=t.value;draft();break
  }
+ case 'coverUpload':filePicker(imageTypes,async file=>{
+  if(uploading)return
+  uploading=true;b.disabled=true
+  try{const {url}=await post('/media',file);edit.cover=$('[name=cover]').value=url;draft()}finally{uploading=false;b.disabled=false}
+ });break
+ case 'coverClear':edit.cover=$('[name=cover]').value='';draft();break
  case 'upload':{
   const t=$('textarea')
   filePicker(imageTypes,files=>uploadImages(t,files),true);break
@@ -796,6 +880,7 @@ async function click(e){
 }
 document.onclick=e=>click(e).catch(report)
 document.onkeydown=e=>{
+ if(e.key==='Escape'&&dropAnchor){dropAnchor.focus();closeDrop();return}
  if(box.open||leaving)return
  if(e.key=='/'&&$('.search input')&&e.target.tagName!='INPUT'){e.preventDefault();$('.search input').focus()}
  if(edit&&e.key=='s'&&(e.ctrlKey||e.metaKey)){e.preventDefault();flush().catch(report)}
@@ -806,6 +891,14 @@ start().catch(report)
 
 
 const sizeText=n=>n>=1048576?(n/1048576).toFixed(1)+' MiB':Math.ceil(n/1024)+' KB'
+function paginateItems(){
+ const rows=[...main.querySelectorAll('section>.item')].filter((_,j)=>tab!==7||j>1)
+ if(rows.length<=10)return
+ const pageRows=new Set(segment(rows))
+ for(const row of rows)row.hidden=!pageRows.has(row)
+ $('section>.pages')?.remove()
+ $('section').insertAdjacentHTML('beforeend',pager(rows.length,listPage,10,'itemPage:'))
+}
 async function manage(section){
  const target=$('section')
  target.innerHTML='<p class="muted">加载中…</p>'
@@ -813,16 +906,154 @@ async function manage(section){
   const trash=await api('/trash')
   target.innerHTML=trash.map(x=>item('<strong>'+esc(x.title||'无标题')+'</strong><p>'+esc(x.deleted)+'</p>',row(btn('recover:'+x.id,'恢复为草稿','border')+btn('purge:'+x.id,'永久删除')))).join('')||'<p class="empty">回收站为空</p>'
  }else if(section===8){
-  const [images,limit,storage]=await Promise.all([api('/media'),api('/settings/image'),api('/settings/storage')]);db.media=images
-  target.innerHTML='<div class="media-top"><div><h2>媒体库</h2><p>图片统一在这里查找、复制、替换和迁移。切换上传目标不会删除已有图片。</p></div>'+btn('addImage','上传图片','primary')+'</div><div class="media-destination"><span></span><div><small>新上传默认保存到</small><strong>'+esc(providers[storage.provider]||'本地')+'</strong><small>'+esc(storage.provider==='local'?'保存在 MiniBlog 数据目录':([storage.bucket,storage.prefix].filter(Boolean).join(' / ')||storage.endpoint||'当前图片存储配置'))+'</small></div></div><div class="media-tools"><label class="media-search">搜索文件名或文章<input id="mediaQ" type="search" placeholder="输入关键词…"></label><label>图片压缩<select id="kb">'+[100,200,500,1000,0].map(k=>'<option value="'+k+'" '+(limit.kb===k?'selected':'')+'>'+(k?k+' KB':'保留原图')+'</option>').join('')+'</select></label><label class="media-check"><input id="unused" type="checkbox">仅看未引用</label></div><div class="media-bulk"><label><input id="selectMedia" type="checkbox">全选当前结果</label><span id="mediaCount"></span><div>'+btn('stage','暂存到本地','border')+btn('move','迁移到当前目标','border')+btn('clean','清理未引用','border')+'</div></div><p class="media-note">清理只移除未引用图片的本站记录与本地文件，不删除云端原件。迁移会更新文章中的图片链接。</p><div class="library"></div>'
-  const render=()=>{target.querySelector('.library').innerHTML=images.map((m,i)=>m.refs.length&&$('#unused').checked?'':`<div class="photo"><label><input type="checkbox" value="${m.id}"><img loading="lazy" alt="" src="${esc(m.url)}"></label><div><a target="_blank" rel="noopener" href="${esc(m.url)}">${esc(m.file.slice(0,12))}…${esc(m.file.split('.').pop())}</a><small>${m.source==='local'?'本地':'云端'} · ${m.size?sizeText(m.size):'未知大小'} ${m.w?m.w+' × '+m.h:''} ${esc(m.added||'')}</small><small>${esc(m.refs.join('、')||'未引用')}</small></div>${btn('replace:'+i,'替换','border')}</div>`).join('')||'<p class="empty">暂无图片</p>'}
-  const enhance=()=>{const q=$('#mediaQ').value.trim().toLocaleLowerCase(),unused=$('#unused').checked,cards=[...target.querySelectorAll('.photo')];for(const card of cards){const m=images.find(x=>x.id==card.querySelector('input')?.value),info=card.querySelector('div');if(!m)continue;card.hidden=!!(unused&&m.refs.length)||!!(q&&!((m.file+' '+(providers[m.provider]||'')+' '+m.refs.join(' ')).toLocaleLowerCase().includes(q)));if(card.hidden)card.querySelector('input').checked=false;const preview=card.querySelector('img');if(preview)preview.alt=m.file;info?.classList.add('photo-info');let tag=card.querySelector('.source-tag');if(!tag){tag=document.createElement('span');tag.className='source-tag';info?.prepend(tag)}tag.textContent=providers[m.provider]||'旧云端配置';tag.classList.toggle('local',m.provider==='local');if(!card.querySelector('[data-copy]'))for(const [kind,label] of [['url','复制链接'],['markdown','复制 Markdown']]){const copy=document.createElement('button');copy.type='button';copy.className='border media-copy';copy.dataset.copy=kind;copy.textContent=label;card.append(copy)} }$('#mediaCount').textContent=cards.filter(c=>!c.hidden).length+' 张图片 · '+images.length+' 张总计';$('#selectMedia').checked=false};$('#unused').onchange=()=>{render();enhance()};$('#mediaQ').oninput=enhance;$('#selectMedia').onchange=e=>target.querySelectorAll('.photo input').forEach(c=>{if(!c.closest('.photo').hidden)c.checked=e.target.checked});target.querySelector('.library').onchange=e=>{if(e.target.matches('.photo input')){const visible=[...target.querySelectorAll('.photo:not([hidden]) input')];$('#selectMedia').checked=!!visible.length&&visible.every(c=>c.checked)}};target.querySelector('.library').onclick=async e=>{const b=e.target.closest('[data-copy]');if(!b)return;const m=images.find(x=>x.id==b.closest('.photo').querySelector('input').value),url=new URL(m.url,location.origin).href,value=b.dataset.copy==='markdown'?'![]('+url+')':url;try{await navigator.clipboard.writeText(value);notify(b.dataset.copy==='markdown'?'Markdown 图片链接已复制':'图片链接已复制')}catch{modal(['复制图片链接','<textarea readonly>'+esc(value)+'</textarea>']);$('#dialog textarea')?.select()}};render();enhance()
-  $('#kb').onchange=e=>patch('/settings/image',{kb:+e.target.value}).then(()=>notify('压缩设置已保存')).catch(report)
+  const [images,limit,storage]=await Promise.all([api('/media'),api('/settings/image'),api('/settings/storage')])
+  if(!target.isConnected)return
+  db.media=images
+  toolbar(btn('addImage',icon(8)+'上传图片','primary'),'搜索图片、来源或文章',renderMedia)
+  const dest=[providers[storage.provider],storage.bucket,storage.prefix].filter(Boolean).join(' / ')
+  const limits=[...new Set([100,200,500,1000,0,limit.kb])]
+  target.innerHTML=row('<div class="tabs row"></div>'+row(btn('mediaConfig','上传至 '+esc(dest),'destination','title="更改默认存储"')+'<label class="choose">压缩<select id="kb">'+limits.map(k=>'<option value="'+k+'" '+(limit.kb===k?'selected':'')+'>'+(k?k+' KB':'保留原图')+'</option>').join('')+'</select></label>'+density()),'tools mediaTools')+'<div id="mediaRows"></div>'
+  $('#kb').onchange=async e=>{const el=e.target;try{await patch('/settings/image',{kb:+el.value});limit.kb=+el.value;notify('压缩设置已保存')}catch(err){el.value=limit.kb;report(err)}}
+  renderMedia()
+ }else if(section===13){
+  const [items,targets]=await Promise.all([api('/navigation'),api('/navigation/targets')])
+  if(!target.isConnected)return
+  db.menu=items;db.targets=targets;toolbar(btn('navAdd',icon(8)+'添加导航','primary'));renderMenu()
+ }else if(section===14){
+  toolbar(btn('logRefresh','刷新','border'),'搜索操作、对象或路径',()=>{logBefore=0;delay(()=>renderLogs().catch(report))})
+  const selector=(label,items,value)=>'<label class="choose"><select aria-label="'+label+'"><option value="">全部'+label+'</option>'+items.map(k=>'<option '+(k===value?'selected':'')+'>'+k+'</option>').join('')+'</select></label>'
+  target.innerHTML=row(selector('来源',['后台','API','前台','系统'],logFilter)+selector('方法',['GET','POST','PATCH','DELETE','HEAD'],logMethod),'tools filters')+'<div id="logs"></div>'
+  target.querySelector('.filters').onchange=()=>{const [a,b]=target.querySelectorAll('select');logFilter=a.value;logMethod=b.value;listPage=1;logBefore=0;renderLogs().catch(report)}
+  await renderLogs()
  }else if(section===10){
   const c=await api('/backups');db.archiveFiles=c.files
-  target.innerHTML=form('policy','<p>加密备份包含文章、历史、评论、本地图片、统计与站点资料。账户和程序升级前请另做完整备份。</p>'+check('daily','每日自动备份',c.daily)+check('cloud','同步到当前图片存储桶',c.cloud)+check('images','同时下载云端图片原件',c.images)+'<div class="pair"><label>本地保留<select name="days"><option value="7">7 天</option><option value="30" '+(c.days===30?'selected':'')+'>30 天</option></select></label><label>备份密码<input type="password" name="password" autocomplete="new-password" minlength="12" placeholder="'+(c.configured?'已保存，留空保留':'至少 12 位，请另存密码')+'"></label></div>','保存策略')+'<div class="toolset controls">'+btn('backupNow','立即备份','border')+'<small>'+esc(c.last?.error||c.last?.date||'尚未生成备份')+'</small></div>'+c.files.map((f,i)=>item('<a href="'+base+'/backups/file?name='+encodeURIComponent(f.name)+'">'+new Date(+f.name.slice(0,13)).toLocaleString()+' ↓</a><p>'+sizeText(f.size)+'</p>',btn('verify:'+i,'校验与恢复','border'))).join('')
+  target.innerHTML=form('policy','<p>加密备份包含文章、历史、评论、本地图片、统计与站点资料。账户和程序升级前请另做完整备份。</p>'+check('daily','每日自动备份',c.daily)+check('cloud','同步到当前图片存储桶',c.cloud)+check('images','同时下载云端图片原件',c.images)+'<div class="pair"><label>本地保留<select name="days"><option value="7">7 天</option><option value="30" '+(c.days===30?'selected':'')+'>30 天</option></select></label><label>备份密码<input type="password" name="password" autocomplete="new-password" minlength="11" placeholder="'+(c.configured?'已保存，留空保留':'至少 11 位，请另存密码')+'"></label></div>','保存策略')+'<div class="toolset controls">'+btn('backupNow','立即备份','border')+'<small>'+esc(c.last?.error||c.last?.date||'尚未生成备份')+'</small></div>'+c.files.map((f,i)=>item('<a href="'+base+'/backups/file?name='+encodeURIComponent(f.name)+'">'+new Date(+f.name.slice(0,13)).toLocaleString()+' ↓</a><p>'+sizeText(f.size)+'</p>',btn('verify:'+i,'校验与恢复','border'))).join('')
  }else if(section===11){
   const s=await api('/status')
   target.innerHTML='<div class="toolset controls">'+btn('nav:11','刷新','border')+btn('testStorage','测试存储读写','border')+btn('log','邮件记录','border')+'</div><div class="metrics">'+Object.entries({'系统版本':s.version,'已运行':Math.floor(s.uptime/60)+' 分钟','进程内存':sizeText(s.rss),'数据库':sizeText(s.db),'核心文件':sizeText(s.app),'今日浏览 / 访客':db.enabled('analytics')?s.pv+' / '+s.uv:'统计未启用','响应体流量':sizeText(s.bytes),'缓存响应占比':(100*s.hits/Math.max(s.requests,1)).toFixed(1)+'%','处理耗时':(s.time/Math.max(s.requests,1)).toFixed(2)+' ms','图片存储':s.provider,'待发送邮件':s.mail.waiting,'上次备份':s.backup?.error||s.backup?.date||'暂无'}).map(([k,v])=>'<div><small>'+k+'</small><strong>'+esc(v)+'</strong></div>').join('')+'</div><p class="muted">流量按本次启动后有长度记录的响应体统计，不含协议开销。缓存占比为直接从内存返回的请求比例。</p><h3>定时发布</h3>'+ (s.plans.map(x=>item(esc(x.title)+'<p>'+esc(x.error||new Date(x.due).toLocaleString())+'</p>',btn('edit:'+x.post,'打开'))).join('')||'<p class="muted">暂无发布计划</p>')
  }
+ if(target.isConnected&&[9,10,11].includes(section))paginateItems()
+}
+
+async function renderLogs(){
+ const target=$('#logs'),seq=++generation
+ const {items,total}=await api('/logs?'+new URLSearchParams({q:keyword,offset:(listPage-1)*10,source:logFilter,method:logMethod,before:logBefore}))
+ if(!target?.isConnected||seq!==generation)return
+ logBefore||=items[0]?.id||0
+ target.innerHTML=table('logTable',['时间','来源','操作者','操作 / 对象','请求','状态'],items.map(l=>[new Date(l.time).toLocaleString('zh-CN',{hour12:false}),esc(l.source),esc(l.actor||'—'),esc(l.action)+(l.target?'<small>'+esc(l.target)+'</small>':''),esc(l.method+' '+l.path),l.status]),total)
+}
+function renderMedia(){
+ const images=db.media,counts=[images.length,0,0]
+ for(const m of images)counts[m.refs.length?1:2]++
+ const source=m=>providers[m.provider]||'旧云端配置'
+ const items=images.filter(m=>(!mediaFilter||mediaFilter===(m.refs.length?1:2))&&matches(m.file,m.url,m.provider,source(m),...m.refs))
+ const area=$('#mediaRows')
+ const tabs=()=>$('.tabs').innerHTML=switcher(['全部','已引用','未引用'],counts,mediaFilter,'mediaFilter')
+ tabs()
+ area.innerHTML=table('mediaTable',[selectBox(0,'全选本页'),'图片','来源','大小 / 尺寸','引用位置','上传时间','操作'],segment(items).map(m=>{
+  const i=images.indexOf(m),refs=m.refs.join('、')||'未引用'
+  const link='<a class="thumbnail" target="_blank" rel="noopener" href="'+esc(m.url)+'" title="'+esc(m.file)+'"><img src="'+esc(m.url)+'" alt="" loading="lazy"><span>'+esc(m.file.slice(0,10)+'…'+m.file.slice(m.file.lastIndexOf('.')))+'</span></a>'
+  return [selectBox(m.id,'选择 '+m.file),link,'<span class="badge">'+esc(source(m))+'</span>',(m.size?sizeText(m.size):'—')+(m.w?'<small>'+m.w+' × '+m.h+'</small>':''),'<span title="'+esc(refs)+'">'+esc(refs)+'</span>',esc(m.added||'—'),row(btn('copyURL:'+i,'复制链接')+btn('imageMore:'+i,'•••','more','aria-label="图片操作"'),'actions')]
+ }),items.length)
+ const all=area.querySelector('th input'),boxes=[...area.querySelectorAll('td input')];all.disabled=!boxes.length
+ area.onchange=e=>{
+  if(e.target===all)for(const c of boxes)c.checked=all.checked
+  const checked=boxes.filter(c=>c.checked),n=checked.length
+  all.checked=n===boxes.length;all.indeterminate=n>0&&!all.checked
+  if(!n)return tabs()
+  const used=checked.some(c=>images.some(m=>m.id===+c.value&&m.refs.length))
+  $('.tabs').innerHTML='已选 '+n+' 张'+btn('cancelMedia','取消')+btn('stage','暂存到本地')+btn('move','迁移到当前存储')+btn('clean','移除所选','border',used?'disabled title="已引用图片不能移除"':'')
+ }
+}
+
+let dropAnchor
+function closeDrop(){
+ dropAnchor?.setAttribute('aria-expanded','false');dropAnchor=null;$('.rowMenu')?.remove()
+}
+function dropdown(anchor,html){
+ const popup=document.createElement('div');popup.className='rowMenu';popup.innerHTML=html
+ document.body.append(popup);dropAnchor=anchor;anchor.setAttribute('aria-expanded','true')
+ const r=anchor.getBoundingClientRect()
+ popup.style.right=Math.max(8,innerWidth-r.right)+'px'
+ popup.style.top=(r.bottom+popup.offsetHeight+10>innerHeight&&r.top>popup.offsetHeight?r.top-popup.offsetHeight-4:r.bottom+4)+'px'
+ popup.querySelector('button').focus({preventScroll:true})
+}
+window.addEventListener('resize',closeDrop)
+window.addEventListener('scroll',closeDrop,true)
+document.addEventListener('focusin',e=>{if(dropAnchor&&!e.target.closest('.rowMenu')&&e.target!==dropAnchor)closeDrop()})
+function editMenu(i){
+ const t=db.menu[i]||{name:'',url:'',visible:true},post=db.targets.find(p=>p.id===t.post)
+ const kind=t.post?(post?.page?'page':'post'):t.cat?'cat':'url'
+ const options=Object.entries({page:'页面',post:'文章',cat:'分类',url:'站内路径或外部网址'}).map(([k,v])=>'<option value="'+k+'" '+(k===kind?'selected':'')+'>'+v+'</option>').join('')
+ dialogForm(t.name?'编辑导航':'添加导航','menuForm',field('name','显示名称',t.name)+'<label>链接类型<select name="kind">'+options+'</select></label><label id="destination"></label>'+check('visible','在导航中显示',t.visible),'保存')
+ const f=$('#menuForm'),el=f.elements;f.dataset.index=i
+ function choices(){
+  const k=el.kind.value,items=k==='cat'?cats().map(c=>[c,c]):db.targets.filter(p=>p.page===(k==='page')).map(p=>[p.id,(p.title||'无标题')+(p.live?'':'（草稿）')+' · '+p.url])
+  $('#destination').innerHTML=k==='url'?'链接地址<input required name="dest" placeholder="/writing 或 https://…" value="'+esc(t.url)+'">':'关联内容<select required name="dest"><option value="">请选择</option>'+items.map(([v,n])=>'<option value="'+esc(v)+'" '+(v===(t.post??t.cat)?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select>'
+  el.dest.onchange=()=>{if(!el.name.value&&k!=='url')el.name.value=k==='cat'?el.dest.value:db.targets.find(p=>p.id===+el.dest.value)?.title||''}
+ }
+ el.kind.onchange=choices;choices();el.name.focus()
+}
+async function saveMenu(items){
+ if(db.saving)return
+ const data=db;data.saving=true
+ try{data.menu=await patch('/navigation',{items});if(tab===13&&data===db){renderMenu();notify('导航已保存')}}finally{data.saving=false}
+}
+async function reorder(i,j){
+ if(i===j||j<0||j>=db.menu.length)return
+ const items=db.menu.slice();items.splice(j,0,...items.splice(i,1));await saveMenu(items)
+}
+function renderMenu(){
+ const menu=db.menu
+ $('section').innerHTML=table('navTable',['排序','导航名称','链接目标','显示','操作'],segment(menu).map(t=>{
+  const i=menu.indexOf(t),p=db.targets.find(x=>x.id===t.post)
+  return [row('<span title="拖动排序">⠿</span>'+btn('navUp:'+i,'↑','','aria-label="上移" '+(!i?'disabled':''))+btn('navDown:'+i,'↓','','aria-label="下移" '+(i===menu.length-1?'disabled':'')),'sortNav'),btn('navEdit:'+i,esc(t.name),'link'),esc(t.url||(t.cat?'分类 · '+t.cat:p?p.url+(p.live?'':'（草稿）'):'已移入回收站')),btn('navToggle:'+i,t.visible?'显示':'隐藏',t.visible?'state':'state pending'),row(btn('navEdit:'+i,'编辑')+btn('navDelete:'+i,'删除'),'actions')]
+ }),menu.length)
+ let from
+ main.querySelectorAll('tbody tr').forEach((el,n)=>{
+  const i=(listPage-1)*10+n;el.draggable=true
+  el.ondragstart=e=>{from=i;e.dataTransfer.setData('text/plain',String(i))}
+  el.ondragover=e=>{e.preventDefault();el.classList.add('dragging')};el.ondragleave=()=>el.classList.remove('dragging')
+  el.ondrop=e=>{e.preventDefault();el.classList.remove('dragging');if(from!=null)reorder(from,i).catch(report)}
+ })
+}
+
+function historyList(n){
+ const list=db.history
+ modal(['历史版本','<div class="history">'+(list.slice((n-1)*10,n*10).map(v=>btn('compare:'+v.id,'<span>'+esc(v.doc.title||'无标题')+'<small>'+new Date(v.rev).toLocaleString()+' · '+v.doc.body.length+' 字</small></span>对比 ›')).join('')||'<p>尚无历史版本。标题或正文变化时保留上一版。</p>')+'</div>'+pager(list.length,n,10,'histPage:')])
+}
+// Align changed lines, keeping memory bounded for long manuscripts.
+function diffLines(a,b){
+ let start=0,end=0
+ while(start<a.length&&a[start]===b[start])start++
+ while(end<Math.min(a.length,b.length)-start&&a[a.length-1-end]===b[b.length-1-end])end++
+ const m=a.length-end,n=b.length-end,rows=a.slice(0,start).map((_,i)=>[i,i])
+ let i=start,j=start
+ if((m-i)*(n-j)<=500000&&m>i&&n>j&&m+n-2*i<15000){
+  const d=Array.from({length:m-i+1},()=>new Uint16Array(n-j+1))
+  for(let x=m-1;x>=start;x--)for(let y=n-1;y>=start;y--){
+   const u=x-start,v=y-start
+   d[u][v]=a[x]===b[y]?1+d[u+1][v+1]:Math.max(d[u+1][v],d[u][v+1])
+  }
+  while(i<m&&j<n){
+   if(a[i]===b[j])rows.push([i++,j++])
+   else if(d[i+1-start][j-start]>=d[i-start][j+1-start])rows.push([i++,null])
+   else rows.push([null,j++])
+  }
+ }
+ while(i<m||j<n)rows.push([i<m?i++:null,j<n?j++:null])
+ while(i<a.length)rows.push([i++,j++])
+ return rows
+}
+function compareVersion(v){
+ const a=v.doc.body.split('\n'),b=edit.body.split('\n'),lines=diffLines(a,b)
+ let plus=0,minus=0
+ const cell=(set,index,mark)=>index===null?'<div></div>':'<div><small>'+mark+(index+1)+'</small><span>'+esc(set[index])+'</span></div>'
+ const html=lines.map(([i,j])=>{
+  const changed=a[i]!==b[j];if(changed){if(i!==null)minus++;if(j!==null)plus++}
+  return '<div class="pairLine'+(changed?' changed':'')+'">'+cell(a,i,changed?'− ':'')+cell(b,j,changed?'+ ':'')+'</div>'
+ }).join('')
+ const title=(label,t)=>'<div><small>'+label+'</small><b>'+esc(t||'无标题')+'</b></div>'
+ modal(['版本对比','<div class="comparison"><div class="pairLine captions">'+title(new Date(v.rev).toLocaleString(),v.doc.title)+title('当前编辑',edit.title)+'</div><div class="changes">'+html+'</div></div>'+row(btn('histPage:'+(Math.floor(db.history.indexOf(v)/10)+1),'‹ 历史版本')+'<small>新增 '+plus+' 行　删除 '+minus+' 行</small>'+btn('revert:'+v.id,'恢复为草稿','primary'),'compareFooter')])
+ const el=$('.changes .changed');if(el)$('.changes').scrollTop=Math.max(0,el.offsetTop-96)
 }

@@ -1,7 +1,8 @@
-import {all,run,settings,set,posts,comments,importPost,email,fail,str,sha} from './store.js'
+import {migratePages,validateMenu,all,run,settings,set,posts,comments,importPost,email,fail,str,sha} from './store.js'
 export function siteSettings(body){
  const s=settings()
  for(const k of ['name','author','intro','about','projects','links','url','cover','icon','notFound'])if(Object.hasOwn(body,k))s[k]=str(body[k],['name','author'].includes(k)?80:20000,['name','author','url'].includes(k))
+ if('homeProjects' in body)s.homeProjects=body.homeProjects?str(body.homeProjects,20000):null
  if(!/^https?:\/\/[^\s/?#]+$/.test(s.url))fail('请填写站点根地址，结尾不要加斜线')
  for(const k of ['icon','cover'])if(s[k]&&!/^(https:\/\/|\/(?!\/))/.test(s[k]))fail('图片地址须使用 HTTPS 或站内路径')
  return s
@@ -46,6 +47,15 @@ export function restore(b){
  for(const m of b.media){
   if(typeof m?.base64!=='string'||picture(Buffer.from(m.base64,'base64')).url!=='/media/'+m.file)fail('图片校验失败')
  }
- set('settings',s)
+ delete s.navigation;delete s.terms;delete s.pagesMigrated;delete s.homeProjects
+ if(b.settings.pagesMigrated===true){
+  s.pagesMigrated=true
+  s.homeProjects=b.settings.homeProjects?str(b.settings.homeProjects,20000):null
+  s.navigation=validateMenu(b.settings.navigation).flatMap(t=>!t.post?[t]:ids.has(t.post)?[{...t,post:ids.get(t.post)}]:[])
+  const terms=b.settings.terms||[[],[]]
+  if(!Array.isArray(terms)||terms.length!==2||terms.some(g=>!Array.isArray(g)))fail('分类标签格式错误')
+  s.terms=terms.map((g,i)=>g.map(name=>str(name,i?500:80,true)))
+ }
+ set('settings',s);migratePages()
  return {ok:true}
 }

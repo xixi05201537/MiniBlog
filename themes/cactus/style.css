@@ -6,7 +6,7 @@ header{min-height:96px;border-bottom:1px solid #eee;flex-wrap:wrap;padding:22px 
 .name svg{flex:none}
 a{color:var(--accent);text-underline-offset:4px;text-decoration-color:#ccc}
 header a,footer a,.archive a,.home h2 a,.projects li a:first-child{text-decoration:none}
-nav{gap:28px;font-size:14px;flex:none}
+nav{gap:12px 28px;font-size:14px;max-width:100%;justify-content:flex-start;flex-wrap:wrap}
 nav a,footer a{color:#606060}
 nav [aria-current]{color:var(--accent);font-weight:600;text-decoration:underline;text-decoration-thickness:2px;text-decoration-color:currentColor;text-underline-offset:9px}
 a:hover{text-decoration:underline;text-decoration-color:currentColor}
@@ -126,3 +126,5 @@ button{background:#eee;color:#151515}.compose button:hover{background:#ccc}
 body :is(header,footer,li,input,form,blockquote,td,th,.compose,.contact,.privacy),#comments,#comments form,#comments li+li,.archive li+li{border-color:#444}
 .desert{filter:invert(1)}#comments :is(input,textarea)::placeholder{color:#aaa}
 }
+
+.post-cover{display:block;width:100%;height:auto;border-radius:8px;margin:22px 0}

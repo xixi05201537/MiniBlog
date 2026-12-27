@@ -98,6 +98,7 @@ export function taxonomy(){
   if(p.cat)add(0,p.cat)
   for(const tag of JSON.parse(p.labels))add(1,tag)
  }
+ for(const [i,items] of (settings().terms||[[],[]]).entries())for(const name of items)if(!groups[i].has(name))groups[i].set(name,{name,count:0,id:null,title:''})
  return groups.map(g=>[...g.values()])
 }
 export function listing(query,comment=false){
@@ -119,17 +120,22 @@ export function listing(query,comment=false){
   if(query.get('cat')){where.push('c.cat=?');args.push(query.get('cat'))}
   if(query.get('tag')){where.push('EXISTS(SELECT 1 FROM json_each(c.labels) WHERE value=?)');args.push(query.get('tag'))}
  }
+ const kind=comment?null:query.get('page')
+ if(kind!==null){
+  if(!['0','1'].includes(kind))fail('page 参数无效')
+  where.push('c.page=?');args.push(+kind)
+ }
  const counts=[0,0,0]
- for(const r of all('SELECT '+flag+' f,count(*) n FROM '+(comment?'comments':'posts')+' GROUP BY '+flag)){
+ for(const r of all('SELECT '+flag+' f,count(*) n FROM '+(comment?'comments':kind===null?'posts':'posts JOIN catalog USING(id) WHERE page='+kind)+' GROUP BY '+flag)){
   counts[0]+=r.n;counts[r.f?1:2]=r.n
  }
  if(selected!=null){where.push('p.'+flag+'=?');args.push(+selected)}
  from+=' WHERE '+(where.join(' AND ')||'1')
  const total=where.length?one('SELECT count(*) n FROM '+from,...args).n:counts[0]
  const order=query.get('order')=='asc'?' ASC':' DESC',brief=query.get('view')=='summary'
- const fields=comment?'p.*,c.title':brief?'p.id,p.live,p.updated,p.slug,p.copy IS NOT NULL modified,c.title,c.cat,c.tags,c.date,c.pin,c.page':'p.*'
+ const fields=comment?'p.*,c.title':brief?"p.id,p.live,p.updated,ltrim(p.slug,'/') slug,substr(p.slug,1,1)='/' root,p.copy IS NOT NULL modified,c.title,c.cat,c.tags,c.date,c.pin,c.page":'p.*'
  const rows=all('SELECT '+fields+' FROM '+from+' ORDER BY '+(comment?'':'p.updated'+order+',')+'p.id'+order+' LIMIT ? OFFSET ?',...args,limit,offset)
- const items=comment?rows.map(expand):brief?rows.map(({updated,modified,...p})=>({...p,live:!!p.live,page:!!p.page,pin:!!p.pin,revision:updated,modified:!!modified})):rows.map(unpack)
+ const items=comment?rows.map(expand):brief?rows.map(({updated,modified,...p})=>({...p,live:!!p.live,root:!!p.root,page:!!p.page,pin:!!p.pin,revision:updated,modified:!!modified})):rows.map(unpack)
  return {items,total,counts,offset,limit}
 }
 function isoDay(v){
@@ -149,15 +155,13 @@ CREATE INDEX IF NOT EXISTS ver ON versions(post,id);
 CREATE TABLE IF NOT EXISTS trash(id INTEGER PRIMARY KEY,deleted TEXT,data TEXT);
 CREATE TABLE IF NOT EXISTS schedule(post INTEGER PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,due INTEGER,error TEXT)`)
 export function writePost(id,input,importing=false){
- for(const k of ['live','pin','page','draft'])if(Object.hasOwn(input,k)&&typeof input[k]!='boolean')fail(k+' 必须为布尔值')
+ for(const k of ['live','pin','page','root','draft'])if(Object.hasOwn(input,k)&&typeof input[k]!='boolean')fail(k+' 必须为布尔值')
  if(input.live&&input.draft)fail('发布和保存草稿不可同时执行')
  if(Array.isArray(input.tags)&&input.tags.some(t=>typeof t!='string'))fail('标签必须是字符串')
  const prev=id?getPost(id):null
  if(id&&!prev)fail('文章不存在',404)
  if(input.revision!=null&&prev&&input.revision!==prev.revision)fail('文章已被其他窗口修改，请复制正文并刷新',409)
  if(prev&&!importing){
-  run('INSERT INTO versions(post,rev,doc) VALUES(?,?,?)',id,prev.revision,JSON.stringify(prev.copy||prev))
-  run('DELETE FROM versions WHERE post=? AND id NOT IN (SELECT id FROM versions WHERE post=? ORDER BY id DESC LIMIT 30)',id,id)
   if(input.live&&!input.draft)run('DELETE FROM schedule WHERE post=?',id)
  }
  const draft=input.draft===true
@@ -172,20 +176,36 @@ export function writePost(id,input,importing=false){
  if(typeof live!='boolean')fail('live 必须是布尔值')
  const tags=Array.isArray(input.tags)?str(input.tags.join(' '),500):value('tags',500)
  const doc={slug,title:value('title',160).trim(),body:value('body',500000),cat:value('cat',80).trim(),tags,date:importing&&input.date!==undefined?isoDay(input.date):prev?.live?prev.date:today(),page:!!(input.page??base?.page),pin:!!(input.pin??base?.pin)}
- if(live&&(!doc.body.trim()||!doc.title))fail('请填写文章标题和正文')
+ doc.root=doc.page&&!!(input.root??base?.root)
+ if(doc.root&&/^(admin|api|media|writing|search|404|p|page|category|tag)$/i.test(slug))fail('此路径由系统使用，请更换固定链接')
+ const key=doc.root?'/'+slug:slug
+ if(live&&(!doc.body.trim()&&!doc.root||!doc.title))fail('请填写文章标题和正文')
+ doc.cover=value('cover',2048).trim()
+ if(doc.cover&&(!/^(https:\/\/|\/(?!\/))/i.test(doc.cover)||/[\s\\]/.test(doc.cover)||!URL.canParse(doc.cover,'https://example.org')))fail('头图请使用 HTTPS 或站内路径')
+ if(prev&&!importing){
+  const prior=prev.copy||prev
+  const same=(p)=>Object.keys(doc).every(k=>doc[k]===(p[k]??(k==='root'?false:'')))
+  const copyChanged=preserve&&['pin','page','cat','tags','cover'].some(k=>Object.hasOwn(input,k)&&prior[k]!==doc[k])
+  if(draft&&same(prior))return prev
+  if(!draft&&live===prev.live&&(!prev.copy||preserve)&&same(prev)&&!copyChanged)return prev
+  if(!preserve&&(prior.title!==doc.title||prior.body!==doc.body)){
+   run('INSERT INTO versions(post,rev,doc) SELECT id,updated,coalesce(copy,doc) FROM posts WHERE id=?',id)
+   run('DELETE FROM versions WHERE post=? AND id NOT IN (SELECT id FROM versions WHERE post=? ORDER BY id DESC LIMIT 30)',id,id)
+  }
+ }
  const rev=Math.max(Date.now(),(prev?.revision||0)+1)
  if(draft&&prev?.live)run('UPDATE posts SET copy=?,updated=? WHERE id=?',JSON.stringify(doc),rev,id)
  else{
-  if(one('SELECT id FROM posts WHERE slug=? AND id<>?',slug,id||0))fail('固定链接已被使用',409)
+  if(one('SELECT id FROM posts WHERE slug=? AND id<>?',key,id||0))fail('固定链接已被使用',409)
   const data=JSON.stringify(doc)
   let copy=null
   if(preserve){
    const temp={...prev.copy}
-   for(const key of ['pin','page','cat','tags'])if(Object.hasOwn(input,key))temp[key]=doc[key]
+   for(const key of ['pin','page','cat','tags','cover'])if(Object.hasOwn(input,key))temp[key]=doc[key]
    copy=JSON.stringify(temp)
   }
-  if(prev)run('UPDATE posts SET slug=?,live=?,updated=?,doc=?,copy=? WHERE id=?',slug,+live,rev,data,copy,id)
-  else id=run('INSERT INTO posts(slug,live,updated,doc) VALUES(?,?,?,?)',slug,+live,rev,data).lastInsertRowid
+  if(prev)run('UPDATE posts SET slug=?,live=?,updated=?,doc=?,copy=? WHERE id=?',key,+live,rev,data,copy,id)
+  else id=run('INSERT INTO posts(slug,live,updated,doc) VALUES(?,?,?,?)',key,+live,rev,data).lastInsertRowid
   indexPost(id,doc)
  }
  return getPost(id)
@@ -201,3 +221,66 @@ if(!settings())db.transaction(()=>{
  ['welcome','欢迎来到 MiniBlog','这里是 MiniBlog 的第一篇文章。打开 [管理后台](/admin/)，就可以修改或删除这些示例文章。\n\n## 从一篇草稿开始\n\n点击「写文章」，输入标题和正文。草稿会自动保存，点击发布后读者才能看到更新。','随笔','MiniBlog']
  ])writePost(null,{slug,title,body,cat,tags,live:true})
 })()
+
+// Root pages use a leading slash in the unique DB key, independent of /p/ slugs.
+export function migratePages(){
+ const s=settings()
+ if(s.pagesMigrated)return
+ for(const [slug,title] of [['projects','项目'],['about','关于']]){
+  if(!one('SELECT id FROM posts WHERE slug=?','/'+slug))writePost(null,{title,slug,body:s[slug]||'',page:true,root:true,live:true})
+  s[slug]=''
+ }
+ s.navigation??=navigation()
+ s.pagesMigrated=true
+ set('settings',s)
+}
+export function navigation(){
+ return settings().navigation??[['首页','/'],['文章','/writing'],['项目','/projects'],['关于','/about']].map(([name,url])=>{
+  const p=one('SELECT id FROM posts WHERE slug=?',url)
+  return {name,visible:true,...(p?{post:p.id}:{url})}
+ })
+}
+db.transaction(migratePages)()
+export function validateMenu(items){
+ if(!Array.isArray(items)||items.length>100)fail('导航最多 100 项')
+ return items.map(item=>{
+  const name=str(item?.name,80,true).trim(),visible=item.visible??true
+  if(typeof visible!=='boolean'||['url','post','cat'].filter(k=>item[k]!=null).length!==1)fail('请指定一个导航目标')
+  if(item.post!=null){
+   if(!Number.isSafeInteger(item.post)||item.post<1)fail('请选择文章或页面')
+   return {name,visible,post:item.post}
+  }
+  if(item.cat!=null)return {name,visible,cat:str(item.cat,80,true).trim()}
+  const url=str(item.url,2048,true).trim()
+  if(!/^(?:https?:\/\/[^/]|\/(?!\/))/i.test(url)||/[\s\\\x00-\x1f]/.test(url)||!URL.canParse(url,'https://example.org'))fail('请填写站内路径或 HTTP(S) 网址')
+  return {name,visible,url}
+ })
+}
+export function updateTerm(kind,old,value){
+ const i=['category','tag'].indexOf(kind)
+ if(i<0)fail('请选择分类或标签')
+ const s=settings(),names=new Set(taxonomy()[i].map(t=>t.name))
+ if(old!==null&&!names.has(str(old,500,true)))fail('分类或标签已变化，请刷新',409)
+ const name=value===null?'':str(value,i?500:80,true).trim()
+ if(i&&/[,，\s]/.test(name))fail('单个标签不能包含空格或逗号')
+ if(name&&names.has(name)&&name!==old)fail('名称已存在',409)
+ s.terms??=[[],[]]
+ s.terms[i]=s.terms[i].filter(t=>t!==old)
+ if(name)s.terms[i].push(name)
+ if(old&&!i&&s.navigation)s.navigation=s.navigation.flatMap(t=>t.cat!==old?[t]:name?[{...t,cat:name}]:[])
+ set('settings',s)
+ if(old)for(const row of all('SELECT id,doc,copy FROM posts')){
+  const doc=JSON.parse(row.doc),copy=row.copy&&JSON.parse(row.copy)
+  let changed=false
+  for(const d of [doc,copy])if(d){
+   if(!i&&d.cat===old){d.cat=name;changed=true}
+   if(i&&labels(d.tags).includes(old)){
+    d.tags=str([...new Set(labels(d.tags).map(t=>t===old?name:t).filter(Boolean))].join(' '),500);changed=true
+   }
+  }
+  if(!changed)continue
+  run('UPDATE posts SET doc=?,copy=?,updated=max(updated+1,?) WHERE id=?',JSON.stringify(doc),copy?JSON.stringify(copy):null,Date.now(),row.id)
+  indexPost(row.id,doc)
+ }
+ return {ok:true}
+}

@@ -9,7 +9,7 @@ import {variant,stage,sourceBytes,library,forget,swapMedia,syncMedia,read,object
 import {storage,configureStorage,upload,cloudImage} from './storage.js'
 import {describe,document} from './openapi.js'
 import {siteSettings,exported,snapshot,restore} from './content.js'
-import {listing,importPost,taxonomy,all,one,run,get,set,db,settings,getPost,writePost,posts,comments,today,stamp,sha,random,fail,str} from './store.js'
+import {updateTerm,navigation,validateMenu,listing,importPost,taxonomy,all,one,run,get,set,db,settings,getPost,writePost,posts,comments,today,stamp,sha,random,fail,str} from './store.js'
 import {emit,endpoints,lifecycle,packs,pack,put,configure,validate,unpack,loadModules} from './packages.js'
 import {searchPage,publish,lookup,markdown,previewTheme,asset,path} from './render.js'
 import {readFileSync} from 'node:fs'
@@ -58,7 +58,7 @@ function route(method,url,summary,fn,fields='',open=false){
  const doc={summary,parameters:params,security:open?[]:[{bearer:[]},{cookie:[]}],responses:{200:{description:'成功'},default:{description:'错误，读取 error.message'}}}
  describe(doc,method,url,fields)
  ;(spec.paths[url]??={})[method.toLowerCase()]=doc
- routes.push({method,re:new RegExp('^'+url.replace(/\{\w+}/g,'([a-zA-Z0-9_-]+)')+'$'),fn,open})
+ routes.push({summary,method,re:new RegExp('^'+url.replace(/\{\w+}/g,'([a-zA-Z0-9_-]+)')+'$'),fn,open})
  return doc
 }
 const GET=(...args)=>route('GET',...args),POST=(...args)=>route('POST',...args),PATCH=(...args)=>route('PATCH',...args),DELETE=(...args)=>route('DELETE',...args)
@@ -99,15 +99,49 @@ POST('/tokens','创建管理令牌，仅本次返回明文',({body})=>{
  return issue(str(body.name,60,true),false,days)
 },'name days')
 DELETE('/tokens/{id}','撤销令牌',({id})=>({ok:!!run('DELETE FROM auth WHERE id=? AND session=0',id).changes}))
-GET('/settings','站点设置',settings)
+function visibleSettings(){
+ const s=settings()
+ for(const key of ['about','projects'])s[key]=one("SELECT json_extract(doc,'$.body') body FROM posts WHERE live=1 AND slug=?",'/'+key)?.body||''
+ return s
+}
+GET('/settings','站点设置',visibleSettings)
 PATCH('/settings','更新站点设置',({body})=>{
  const s=siteSettings(body)
- return publish(()=>{set('settings',s);return s})
-},'name author intro links about projects url cover icon notFound')
-const fields='title body slug cat tags live draft pin page revision'
+ return publish(()=>{
+  for(const slug of ['projects','about'])if(slug in body){
+   const row=one('SELECT id FROM posts WHERE slug=?','/'+slug)||fail('原页面已移除，请在页面管理中编辑',409)
+   writePost(row.id,{body:s[slug]});s[slug]=''
+  }
+  set('settings',s);return visibleSettings()
+ })
+},'name author intro links about projects homeProjects url cover icon notFound')
+const fields='title body slug cat tags live draft pin page root cover revision'
 const must=p=>p||fail('记录不存在',404)
 GET('/posts','文章分页',({query})=>listing(query))
 GET('/taxonomy','分类和标签',taxonomy)
+POST('/taxonomy/{id}','新增分类或标签',({id,body})=>db.transaction(()=>updateTerm(id,null,str(body.name,500,true)))(),'name')
+PATCH('/taxonomy/{id}','重命名分类或标签',({id,body})=>publish(()=>updateTerm(id,str(body.name,500,true),str(body.next,500,true))),'name next')
+DELETE('/taxonomy/{id}','解除关联并删除分类或标签',({id,body})=>publish(()=>updateTerm(id,str(body.name,500,true),null)),'name')
+GET('/navigation','导航顺序和目标',navigation)
+PATCH('/navigation','保存导航与显示顺序',({body})=>publish(()=>{
+ const items=validateMenu(body.items)
+ if(items.some(t=>t.post&&!one('SELECT id FROM posts WHERE id=? UNION SELECT id FROM trash WHERE id=?',t.post,t.post)))fail('导航关联内容已删除')
+ set('settings',{...settings(),navigation:items});return items
+}),'items')
+GET('/navigation/targets','文章和页面链接',()=>all('SELECT p.id,p.slug,c.page,c.title,p.live FROM posts p JOIN catalog c USING(id) ORDER BY updated DESC').map(p=>({id:p.id,title:p.title,page:!!p.page,live:!!p.live,url:path(p)})))
+GET('/logs','分页查询操作日志',({query})=>{
+ flushViews()
+ const offset=Number(query.get('offset')||0),limit=10
+ if(!Number.isSafeInteger(offset)||offset<0)fail('分页参数错误')
+ const args=[],where=['1']
+ for(const key of ['source','method'])if(query.get(key)){where.push(key+'=?');args.push(query.get(key))}
+ const before=Number(query.get('before')||0)
+ if(!Number.isSafeInteger(before)||before<0)fail('分页参数错误')
+ if(before){where.push('id<=?');args.push(before)}
+ if(query.get('q')){where.push("instr(lower(action||' '||target||' '||path||' '||actor),lower(?))>0");args.push(query.get('q'))}
+ const sql=' FROM audit WHERE '+where.join(' AND ')
+ return {items:all('SELECT *'+sql+' ORDER BY id DESC LIMIT ? OFFSET ?',...args,limit,offset),total:one('SELECT count(*) n'+sql,...args).n,limit,offset}
+})
 GET('/posts/{id}','文章及未发布的修改',({id})=>must(getPost(id)))
 function write({id,body}){
  const prev=id&&must(getPost(id))
@@ -130,11 +164,13 @@ GET('/trash','回收站',()=>all('SELECT id,deleted,data FROM trash ORDER BY del
 DELETE('/trash/{id}','永久删除',({id})=>db.transaction(()=>{
  const {ids}=JSON.parse(must(one('SELECT data FROM trash WHERE id=?',id)).data)
  for(const i of ids)run('DELETE FROM comments WHERE id=? AND post IS NULL',i)
+ const s=settings();s.navigation=s.navigation.filter(t=>t.post!==id);set('settings',s)
  run('DELETE FROM versions WHERE post=?',id);run('DELETE FROM trash WHERE id=?',id);return {ok:true}
 })())
 POST('/trash/{id}','恢复为草稿并重新关联评论',({id})=>publish(()=>{
  const {p,ids}=JSON.parse(must(one('SELECT data FROM trash WHERE id=?',id)).data)
  const next=writePost(null,{...(p.copy||p),live:false})
+ const s=settings();s.navigation=s.navigation.map(t=>t.post===id?{...t,post:next.id}:t);set('settings',s)
  for(const i of ids)run('UPDATE comments SET post=? WHERE id=? AND post IS NULL',next.id,i)
  run('UPDATE versions SET post=? WHERE post=?',next.id,id);run('DELETE FROM trash WHERE id=?',id);return next
 }))
@@ -151,7 +187,7 @@ PATCH('/posts/{id}/schedule','设置发布时间，毫秒时间戳，0 取消',(
 },'due')
 function scheduled(){
  for(const {post} of all('SELECT post FROM schedule WHERE due<=? AND error IS NULL',Date.now())){
-  try{write({id:post,body:{live:true}})}catch(e){run('UPDATE schedule SET error=? WHERE post=?',e.status?e.message:'发布失败',post)}
+  try{const p=write({id:post,body:{live:true}});record({source:'系统',method:'PATCH',path:'/posts/'+post,action:'定时发布',target:p.title},200)}catch(e){record({source:'系统',method:'PATCH',path:'/posts/'+post,action:'定时发布'},e.status||500);run('UPDATE schedule SET error=? WHERE post=?',e.status?e.message:'发布失败',post)}
  }
 }
 setInterval(scheduled,10000).unref()
@@ -342,8 +378,20 @@ function declared(method,url){
   return Object.fromEntries(Object.keys(entry.fields).map(k=>[k,p.settings[k]]))
  }}
 }
+db.exec('CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,time INTEGER,source TEXT,actor TEXT,method TEXT,path TEXT,action TEXT,target TEXT,status INTEGER)')
+const pendingViews=[]
+function flushViews(){
+ if(!pendingViews.length)return
+ db.transaction(()=>{for(const [a,status] of pendingViews)record(a,status)})();pendingViews.length=0
+}
+setInterval(flushViews,500).unref()
+process.on('exit',flushViews)
+for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>{flushViews();process.exit(0)})
+function record(a,status){
+ try{run('INSERT INTO audit(time,source,actor,method,path,action,target,status) VALUES(?,?,?,?,?,?,?,?)',a.time||Date.now(),a.source,a.actor||'',a.method,a.path.slice(0,400),String(a.action).slice(0,160),String(a.target||'').slice(0,240),status)}catch(e){console.error('日志写入失败',e.message)}
+}
 publish();scheduled();autoBackup(local)
-async function handle(req,server){
+async function handle(req,server,a){
  const url=new URL(req.url),key=url.pathname,method=req.method
  const header=k=>req.headers.get(k)
  if(local&&!['127.0.0.1:'+port,'localhost:'+port].includes(header('host')))fail('请使用本机地址',403)
@@ -367,8 +415,10 @@ async function handle(req,server){
  if(!key.startsWith(api+'/'))return serve (req,lookup('/404'),404)
  const endpoint=key.slice(api.length)
  const r=routes.find(x=>x.method==method&&x.re.test(endpoint))||declared(method,endpoint)
+ a.action=r?.summary||'调用接口'
  if(!r)fail('接口不存在',404)
  const user=r.open&&endpoint!='/auth/me'?null:identity(req)
+ if(user)a.actor=(user.session?'管理员 #':'令牌 #')+user.id
  if(!r.open&&!user)fail('请先登录',401)
  const unsafe=method!='GET'
  const source=header('origin')
@@ -397,12 +447,30 @@ async function handle(req,server){
  if(!r.open&&unsafe&&!identity(req))fail('会话已过期',401)
  const peer=server.requestIP(req)?.address||'local'
  const ip=process.env.BLOG_PROXY===peer&&isIP(header('x-real-ip')||'')?header('x-real-ip'):peer
+ if(endpoint.startsWith('/posts/')&&id){
+  const p=one('SELECT title,page FROM catalog WHERE id=?',id)
+  if(p)a.target=(p.page?'页面':'文章')+' #'+id+' '+p.title
+ }
+ if(endpoint.startsWith('/trash/')&&id)a.target='#'+id+' '+(JSON.parse(one('SELECT data FROM trash WHERE id=?',id)?.data||'null')?.p.title||'')
+ if(endpoint.startsWith('/taxonomy/'))a.target=(id==='category'?'分类 ':'标签 ')+[body.name,body.next].filter(x=>typeof x==='string').join(' → ')
+ if(endpoint==='/media/cleanup'&&Array.isArray(body.ids))a.target=body.ids.filter(Number.isSafeInteger).slice(0,100).join(', ')
+ if(method==='PATCH'&&/^\/posts\/\d+$/.test(endpoint))a.action=body.draft?'保存草稿':body.live===true?'发布或更新':body.live===false?'撤回':'修改内容'
  const result=await r.fn({req,ip,query:url.searchParams,method,body,bytes,id,user,form})
+ if(endpoint==='/media'&&method==='POST')a.target=result.url.split('/').pop()
+ if(endpoint==='/posts'&&method==='POST')a.action=result.page?'新建页面':'新建文章'
+ if(result?.revision&&result.id)a.target=(result.page?'页面':'文章')+' #'+result.id+' '+(result.copy||result).title
+ if(endpoint==='/auth/login')a.actor='管理员'
+ if(method==='GET'&&endpoint==='/posts')a.action=url.searchParams.get('page')==='1'?'查询页面':'查询文章'
+ if(method==='GET'&&endpoint==='/taxonomy')a.action='查询分类和标签'
  return result instanceof Response?result:json(result)
 }
 const server=Bun.serve({hostname:host,port,maxRequestBodySize:20*1024*1024,async fetch(req,server){
+ const path=new URL(req.url).pathname,isApi=path.startsWith(api+'/')
+ const a={time:Date.now(),source:isApi?req.headers.has('authorization')?'API':req.headers.get('X-MiniBlog')==='admin'?'后台':'API':'前台',method:req.method,path,action:'访问页面'}
+ let status=500
  try{
-  const start=performance.now(),res=await handle(req,server)
+  const start=performance.now(),res=await handle(req,server,a)
+  status=res.status
   perf.time+=performance.now()-start;perf.requests++;if(req.method!=='HEAD')perf.bytes+=Number(res.headers.get('content-length')||0)
   const admin=new URL(req.url).pathname.startsWith('/admin/')
   res.headers.set('Content-Security-Policy',`default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' https:; style-src 'self' 'unsafe-inline'; ${admin?"script-src 'self'; connect-src 'self'":""}`)
@@ -410,8 +478,14 @@ const server=Bun.serve({hostname:host,port,maxRequestBodySize:20*1024*1024,async
   res.headers.set('Referrer-Policy','same-origin')
   return res
  }catch(e){
+  status=e.status||500
   if(!e.status)console.error(e)
   return json({error:{message:e.status?e.message:'服务内部错误',code:e.status||500,buckets:e.buckets}},e.status||500)
+ }finally{
+  if(isApi&&path!==api+'/plugins/analytics/hit')record(a,status)
+  else if(isApi||path==='/search'||path==='/admin/'||lookup(path)?.type.startsWith('text/html')){
+   pendingViews.push([a,status]);if(pendingViews.length>=250)flushViews()
+  }
  }
 }})
 console.log('MiniBlog',server.url.href)

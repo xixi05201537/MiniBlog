@@ -1,4 +1,4 @@
-import {db,one,run,all,set,get,folder,seal,openSeal,today,fail,str,sha} from './store.js'
+import {migratePages,db,one,run,all,set,get,folder,seal,openSeal,today,fail,str,sha} from './store.js'
 import {read,objectRequest,sourceBytes} from './storage.js'
 import {publish} from './render.js'
 import {mkdirSync,readFileSync,writeFileSync,renameSync,readdirSync,unlinkSync,statSync} from 'node:fs'
@@ -17,7 +17,7 @@ export function policy(body){
  const c=cfg()
  for(const k of ['cloud','daily','images'])if(k in body){if(typeof body[k]!=='boolean')fail('选项类型错误');c[k]=body[k]}
  if(body.days!=null){if(![7,30].includes(body.days))fail('保留期无效');c.days=body.days}
- if(body.password){if(str(body.password,256).length<12)fail('备份密码至少 12 位');c.password=body.password}
+ if(body.password){if(Array.from(str(body.password,256,true)).length<11)fail('备份密码至少 11 位');c.password=body.password}
  if((c.cloud||c.daily)&&!c.password)fail('请先保存备份密码')
  if(c.cloud&&read().provider==='local')fail('请先配置云存储')
  set('archiveConfig',c);return archives()
@@ -91,7 +91,7 @@ export async function recover(body,local){
   run('DELETE FROM media');run('DELETE FROM variants');run("DELETE FROM kv WHERE k LIKE 'cloud/%'")
   for(const t of tables){
    const fields=all('PRAGMA table_info('+t+')').map(x=>x.name)
-   for(const row of data[t])run('INSERT INTO '+t+' VALUES('+fields.map(()=>'?').join(',')+')',...fields.map(k=>row[k]))
+   for(const row of data[t])run('INSERT INTO '+t+' VALUES('+fields.map(()=>'?').join(',')+')',...fields.map(k=>row[k]??null))
   }
   for(const p of data.posts){
    const d=JSON.parse(p.doc)
@@ -103,6 +103,7 @@ export async function recover(body,local){
    if(m.url.startsWith('/media/cloud/'))run('INSERT OR IGNORE INTO aliases VALUES(?,?)',m.url,'/media/'+m.file)
   }
   for(const {k,v} of data.kv)if(k==='imageLimit'||k.startsWith('cloud/'))set(k,JSON.parse(v));else if(k==='settings')set(k,{...JSON.parse(v),theme:get('settings').theme})
+  migratePages()
   if(one('PRAGMA foreign_key_check'))fail('关联数据校验失败')
  })
  return {...result,before}

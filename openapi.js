@@ -3,11 +3,12 @@ const list=items=>({type:'array',items})
 const obj=(properties,required=Object.keys(properties))=>({type:'object',properties,required})
 const nullable=schema=>({anyOf:[schema,{type:'null'}]})
 const json=schema=>({'application/json':{schema}})
-const post={slug:s,title:s,body:s,cat:s,tags:s,date:s,page:b,pin:b}
+const post={slug:s,root:b,cover:s,title:s,body:s,cat:s,tags:s,date:s,page:b,pin:b}
 const meta={id:n,live:b,revision:n}
-const full=obj({...post,...meta,copy:nullable(obj(post))})
+const postKeys=Object.keys(post).filter(k=>!['root','cover'].includes(k))
+const full=obj({...post,...meta,copy:nullable(obj(post,postKeys))},[...postKeys,...Object.keys(meta),'copy'])
 const {body,...brief}=post
-const article=obj({...brief,...meta,modified:b})
+const article=obj({...brief,...meta,modified:b},[...postKeys.filter(k=>k!=='body'),...Object.keys(meta),'modified'])
 const reply={text:s,date:s}
 const comment=obj({id:n,post:nullable(n),author:s,text:s,date:s,pending:{enum:[0,1]},email:s,avatar:nullable(n),replies:list(obj(reply))},['id','post','author','text','date','pending'])
 const smtp={enabled:b,host:s,port:n,secure:b,user:s,from:s,owner:s}
@@ -24,8 +25,12 @@ const storageFields={provider:{enum:['local','s3','oss','r2','qiniu','upyun']},b
 const storage=obj({...storageFields,configured:b})
 const archiveFields={daily:b,cloud:b,images:b,days:{enum:[7,30]}}
 const backups=obj({...archiveFields,configured:b,last:nullable(any),files:list(obj({name:s,size:n}))})
+const navItem=obj({name:s,url:s,cat:s,post:n,visible:b},['name'])
 const results={
- 'GET /status':any,'GET /media':list(obj({id:n,file:s,url:s,mime:s,size:nullable(n),w:nullable(n),h:nullable(n),refs:list(s)})),
+ 'GET /navigation':list(navItem),'PATCH /navigation':list(navItem),
+ 'GET /navigation/targets':list(obj({id:n,title:s,url:s,live:b,page:b})),
+ 'GET /logs':obj({offset:n,limit:n,total:n,items:list(obj({id:n,time:n,source:s,method:s,path:s,actor:s,action:s,target:s,status:n}))}),
+ 'GET /status':any,'GET /media':list(obj({id:n,file:s,url:s,provider:s,mime:s,size:nullable(n),w:nullable(n),h:nullable(n),refs:list(s)})),
  'GET /backups':backups,'PATCH /backups':backups,'POST /backups':obj({ok:b,name:s}),'POST /backups/restore':obj({posts:n,comments:n,images:n}),
  'GET /trash':list(obj({id:n,title:s,deleted:s})),'POST /trash/{id}':full,'GET /schedule':list(obj({post:n,due:n,error:nullable(s)})),
  'GET /settings/image':obj({kb:n}),'GET /mail/log':list(any),'GET /posts/{id}/versions':list(obj({id:n,rev:n,doc:any})),'POST /posts/{id}/versions/restore':full,
@@ -36,7 +41,7 @@ const results={
  'GET /openapi.json':any,'GET /auth/me':obj({setup:b,authenticated:b}),'POST /auth/login':obj({authenticated:b,expires:n}),
  'GET /tokens':list(obj({id:n,name:s,expires:n})),'POST /tokens':obj({id:n,token:s,expires:n}),
  'GET /settings':settings,'PATCH /settings':settings,'GET /posts':paged({oneOf:[full,article]}),
- 'GET /taxonomy':list(list(obj({name:s,id:n,title:s,count:n}))),
+ 'GET /taxonomy':list(list(obj({name:s,id:nullable(n),title:s,count:n}))),
  'POST /posts':full,'GET /posts/{id}':full,'PATCH /posts/{id}':full,
  'POST /preview':obj({html:s}),'GET /export':obj(base),'POST /import':obj({ids:list(n)}),
  'GET /snapshot':obj(snapshot),'POST /media':obj({url:s}),
@@ -66,6 +71,9 @@ export function describe(doc,method,url,fields){
  const success=responses[200]
  const mime=url.endsWith('/hit')?'image/gif':url.includes('{id}/preview')?'text/html':''
  success.content=mime?{[mime]:{schema:mime=='image/gif'?{type:'string',format:'binary'}:s}}:json(results[key]||(/^\/plugins\/[a-z0-9_-]+\//.test(url)&&!url.includes('{id}')?{}:ok))
+ if(key==='GET /posts')doc.parameters.push(query('page',{enum:['0','1'],description:'0 文章，1 独立页面'}))
+ if(url==='/taxonomy/{id}')doc.parameters[0].schema={enum:['category','tag']}
+ if(url==='/logs')doc.parameters.push(query('q',s),query('source',s),query('method',s),query('before',n),query('offset',n))
  if(key=='GET /posts'||key=='GET /plugins/comments'){
   const posts=url=='/posts'
   doc.parameters.push(query('q',s),query('offset',{...n,minimum:0,default:0}),query('limit',{...n,minimum:1,maximum:500,default:100}),query('order',{enum:['asc','desc']}),query(posts?'live':'pending',{enum:['0','1']}))
@@ -78,7 +86,7 @@ export function describe(doc,method,url,fields){
   if(url==='/backups/file')doc.parameters.push({...query('name',s),required:true})
  }
  if(!fields)return
- const props=Object.fromEntries(fields.trim().split(' ').filter(Boolean).map(k=>[k,['draft','live','page','pin','pending'].includes(k)?b:['days','revision','post'].includes(k)?n:s]))
+ const props=Object.fromEntries(fields.trim().split(' ').filter(Boolean).map(k=>[k,['draft','live','page','root','pin','pending'].includes(k)?b:['days','revision','post'].includes(k)?n:s]))
  for(const k of ['version','due','kb'])if(k in props)props[k]=n
  if(url==='/media/cleanup')props.ids=list(n)
  if(url==='/backups')Object.assign(props,archiveFields)
@@ -97,11 +105,14 @@ export function describe(doc,method,url,fields){
   Object.assign(props,storageFields,{accessKeyId:{...s,writeOnly:true},secretAccessKey:{...s,writeOnly:true}})
   doc.description='首次启用或更换上传目标须同时提供两项密钥。local 清除云配置。S3/R2 可直接粘贴桶端点或服务端点，未识别桶时自动查询。409 中 buckets 表示需选择桶，空数组表示需填写桶名。七牛云 qiniu 的 endpoint 填 S3 空间域名。又拍云 upyun 的 bucket 填服务名，accessKeyId 和 secretAccessKey 分别传操作员名称和密码。publicUrl 留空使用本站代理。'
  }
+ if(url==='/navigation')props.items=list(navItem)
+ if(props.root)props.root={...b,description:'与 page=true 一起使用，发布到 /slug'}
+ if(url==='/backups')props.password={...s,writeOnly:true,description:'至少 11 位，留空保留'}
  if(props.tags)props.tags={oneOf:[s,list(s)]}
  if(props.description)Object.assign(props,{settings:any,version:s,hook:s,text:s,url:s,layout:s,css:s,endpoints})
  if(url=='/import')props.posts={...list(obj({...post,live:b,copy:nullable(obj(post,[]))},[])),maxItems:500}
  if(url=='/restore')Object.assign(props,snapshot,{confirm:{const:'REPLACE'}})
- const required=url=='/restore'?Object.keys(props):mandatory[url]||[]
+ const required=['/navigation','/taxonomy/{id}'].includes(url)?Object.keys(props):url=='/restore'?Object.keys(props):mandatory[url]||[]
  const schema=obj(props,required)
  if(props.live)schema.allOf=[{if:{properties:{live:{const:true}},required:['live']},then:url=='/posts'?{required:['title','body']}:{} }]
  doc.requestBody={required:!!required.length,content:json(schema)}
