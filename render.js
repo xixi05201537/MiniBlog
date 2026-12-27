@@ -26,7 +26,7 @@ const sketches=[
  'M12 21v-8C11 6 6 7 3 7q0 8 9 7m0-3q0-8 9-8 0 9-9 8M7 21h10'
 ]
 const ink=d=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+'"/></svg>'
-function thread(p,{moderate,randomAvatar},cactus,n,total){
+function thread(p,{moderate},cactus,n,total){
  const rows=all('SELECT id,author,date,text,avatar,replies FROM comments WHERE post=? AND pending=0 ORDER BY id DESC LIMIT 20 OFFSET ?',p.id,n*20)
  const icon=d=>cactus?ink(d):''
  const entries=rows.map(c=>{
@@ -42,7 +42,7 @@ function thread(p,{moderate,randomAvatar},cactus,n,total){
  <textarea name="text" aria-label="留言" placeholder="${rows.length?'写下你的想法…':'来写第一条评论吧…'}" rows="3" maxlength="1500" required></textarea>
  <div class="compose"><label>${icon('M15.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M5 20a7 6 0 0 1 14 0')}<input name="author" autocomplete="nickname" aria-label="昵称" placeholder="你的昵称" maxlength="48" required></label>
  <label class="contact">${icon('M3 5h18v14H3zM3 6l9 7 9-7')}<input type="email" autocomplete="email" name="email" aria-label="邮箱（选填）" placeholder="邮箱（选填）" maxlength="254"></label>
- <button type="submit">发表评论${icon('M5 12h14m-6-6 6 6-6 6')}</button></div><div class="privacy"><label><input type="checkbox" name="randomAvatar" ${randomAvatar?'checked':''}>随机头像</label><label><input type="checkbox" name="subscribe" checked>邮件通知回复</label><small>邮箱不公开</small></div></form>
+ <button type="submit">发表评论${icon('M5 12h14m-6-6 6 6-6 6')}</button></div><div class="privacy"><small>头像随机生成 · 有回复时邮件通知 · 邮箱不公开</small></div></form>
  ${entries?'<ol role="list">'+entries+'</ol>':''}
  ${total>20?'<div class="turn">'+(n?'<a href="'+path(p)+(n>1?'/comments/'+(n-1):'')+'#comments">较新评论</a>':'')+'<small>'+(n+1)+' / '+Math.ceil(total/20)+'</small>'+(total>(n+1)*20?'<a href="'+path(p)+'/comments/'+(n+1)+'#comments">更早评论</a>':'')+'</div>':''}</section>`
 }
@@ -154,4 +154,5 @@ export function publish(fn=()=>{},changed){
  return result
 }
 export {path}
+
 

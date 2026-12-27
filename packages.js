@@ -6,7 +6,7 @@ const builtin=file=>readFileSync(new URL('./themes/cactus/'+file,import.meta.url
 const cactus={...JSON.parse(builtin('theme.json')),layout:builtin('layout.html'),css:builtin('style.css')}
 export const builtins={themes:[cactus],extensions:[
  {id:'seo',name:'SEO 增强',settings:{suffix:''},description:'文章摘要、分享标题、规范链接和站点地图'},
- {id:'comments',name:'评论',settings:{moderate:true,randomAvatar:false},description:'文章留言、审核和删除'},
+ {id:'comments',name:'评论',settings:{moderate:true},description:'文章留言、审核和删除'},
  {id:'analytics',name:'访问统计',settings:{},description:'按天记录页面浏览和估算访客数'}]}
 export function packs(kind){
  return all('SELECT * FROM packs WHERE kind=? ORDER BY rowid',kind).map(r=>({...JSON.parse(r.doc),active:!!r.active}))
@@ -24,7 +24,11 @@ for(const [kind,list] of Object.entries(builtins))for(const p of list){
 }
 const commentPack=pack('extensions','comments')
 if(commentPack.builtin&&commentPack.settings.filter===undefined){
- commentPack.settings={randomAvatar:false,filter:true,blocked:'',...commentPack.settings}
+ commentPack.settings={filter:true,blocked:'',...commentPack.settings}
+ put('extensions',commentPack,commentPack.active)
+}
+if(commentPack.builtin&&Object.hasOwn(commentPack.settings,'randomAvatar')){
+ delete commentPack.settings.randomAvatar
  put('extensions',commentPack,commentPack.active)
 }
 // Refresh the bundled template on upgrades, retaining non-default settings.
@@ -175,3 +179,4 @@ export function hooks(ext){
 export function emit(event,data){
  for(const l of listeners)if(l.event===event&&pack('extensions',l.id).active){if(l.fn({...data})?.then)fail('事件回调必须同步执行')}
 }
+

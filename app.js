@@ -268,8 +268,8 @@ POST('/plugins/comments','提交留言',({body,ip,form})=>{
  const pending=cfg.settings.moderate||!!(cfg.settings.filter&&((text.match(/https?:/gi)||[]).length>2||/(.)\1{12}/u.test(text)))
  if(!form&&body.subscribe!=null&&typeof body.subscribe!=='boolean')fail('通知选项无效')
  const address=email(body.email)
- const subscribed=form?body.subscribe==='on':body.subscribe!==false
- const randomAvatar=form?body.randomAvatar==='on':body.randomAvatar??cfg.settings.randomAvatar
+ const subscribed=form?body.subscribe!=='off':body.subscribe!==false
+ const randomAvatar=form?body.randomAvatar!=='off':body.randomAvatar??true
  if(typeof randomAvatar!=='boolean')fail('头像选项无效')
  const avatar=randomAvatar?Math.floor(Math.random()*256):null
  const op=()=>{
@@ -415,3 +415,4 @@ const server=Bun.serve({hostname:host,port,maxRequestBodySize:20*1024*1024,async
  }
 }})
 console.log('MiniBlog',server.url.href)
+

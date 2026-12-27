@@ -104,6 +104,9 @@ try{
  assert.doesNotMatch(await page('/p/test'),/hidden edit/)
  await patch('/posts/'+p.id,{live:true})
  assert.match(await page('/p/test'),/hidden edit/)
+ const commentPage=await page('/p/test')
+ assert.doesNotMatch(commentPage,/name="(?:randomAvatar|subscribe)"/)
+ assert.match(commentPage,/头像随机生成 · 有回复时邮件通知 · 邮箱不公开/)
  await post('/posts',{slug:'test',title:'duplicate'},409)
  const mail='/settings/mail'
  assert.equal((await fetch(root+'/api/v1'+mail)).status,401)
@@ -115,7 +118,7 @@ try{
  for(const v of [mailCfg,await get(mail),await get('/snapshot'),await get('/export')])assert(!JSON.stringify(v).includes(secret))
  const reader='reader@example.org'
  await post('/plugins/comments',{post:p.id,author:'乙',text:'你好',email:'bad address'},400)
- const comment=await post('/plugins/comments',{post:p.id,author:'甲',text:'留言 <b>hello</b>',email:reader,randomAvatar:true})
+ const comment=await post('/plugins/comments',{post:p.id,author:'甲',text:'留言 <b>hello</b>',email:reader})
  await post('/plugins/comments',{post:p.id,author:'甲',text:'留言 <b>hello</b>'},409)
  const replyPath='/plugins/comments/'+comment.id+'/reply'
  await post(replyPath,{text:'回复'},409)
@@ -131,6 +134,11 @@ try{
  const savedComment=(await get('/plugins/comments'))[0]
  assert.equal(savedComment.email,reader);assert(Number.isInteger(savedComment.avatar))
  assert.equal(savedComment.replies.length,1)
+ const formResult=await fetch(root+'/api/v1/plugins/comments',{method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({post:String(p.id),author:'表单访客',text:'默认头像与邮件通知',email:'form-reader@example.org'})})
+ assert.equal(formResult.status,303)
+ const formComment=(await get('/plugins/comments')).find(c=>c.author==='表单访客')
+ assert(formComment&&Number.isInteger(formComment.avatar));assert.equal(formComment.email,'form-reader@example.org')
+ await del('/plugins/comments/'+formComment.id)
  await patch('/plugins/comments/'+comment.id,{pending:true})
  assert.doesNotMatch(await page('/p/test'),/谢谢 &lt;/)
  console.log('PASS mail settings, private email, avatars, replies and moderation')
@@ -440,4 +448,5 @@ try{
  if(server&&server.exitCode==null)await stop()
  rmSync(folder,{recursive:true,force:true})
 }
+
 

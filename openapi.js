@@ -89,8 +89,9 @@ export function describe(doc,method,url,fields){
   doc.description='secure=true 使用 TLS，false 使用 STARTTLS。留空 password 保留授权码，更换连接参数须重填。owner 为站长收件邮箱。'
  }
  if(url=='/plugins/comments'){
-  props.randomAvatar=props.subscribe=b
-  doc.description='email 选填，仅用于站长回复通知。randomAvatar 控制是否随机选择头像并保存。'
+  props.randomAvatar={...b,default:true,description:'默认随机生成头像'}
+  props.subscribe={...b,default:true,description:'默认订阅评论回复邮件通知'}
+  doc.description='email 选填，仅用于站长回复通知。默认随机生成头像并启用回复邮件通知，API 可显式传 false 关闭对应行为。'
  }
  if(url=='/settings/storage'){
   Object.assign(props,storageFields,{accessKeyId:{...s,writeOnly:true},secretAccessKey:{...s,writeOnly:true}})
@@ -126,3 +127,4 @@ export function document(spec,entries){
  }
  return {...spec,paths}
 }
+
