@@ -1,0 +1,13 @@
+data/
+dist/
+*.log
+.env
+node_modules/
+.env.*
+.vault
+*.sqlite*
+*.mbak
+*.tar
+*.tar.gz
+*.zip
+/designs/
