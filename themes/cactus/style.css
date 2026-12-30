@@ -133,6 +133,16 @@ textarea{display:block;width:100%;margin:12px 0}
 /*@search*/
 .find{display:flex;gap:14px;justify-content:space-between;font-size:14px;margin:26px 0 14px}
 .find input{flex:1;min-width:0}
+.pager{justify-content:space-between;margin-top:24px;gap:8px;font-variant-numeric:tabular-nums}
+.pager div{display:flex;align-items:center;gap:4px}
+.pager a,.pager span{min-width:34px;line-height:36px;text-align:center}
+.pager a:not(:hover){text-decoration:none}
+.pager>span{opacity:.45}
+@media(max-width:560px){
+.pager div{display:none}
+.pager small{display:block;font-size:13px}
+.pager a,.pager span{line-height:44px}
+}
 /*@details*/
 details a{display:block;margin-left:12px}summary{cursor:pointer}
 /*@base*/

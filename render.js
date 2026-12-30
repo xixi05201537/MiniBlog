@@ -65,6 +65,22 @@ function imageMarkup(width){
 function archive(list,cactus=false){
  return '<ul class="archive">'+list.map(p=>`<li><time>${p.date}</time>${link(p)}${cactus&&p.cat?`<a class="cat" href="/category/${encodeURIComponent(p.cat)}">${h(p.cat)}</a>`:""}`).join('')+'</ul>'
 }
+const writingSize=20
+const writingUrl=n=>n===1?'/writing':'/writing/'+n
+function writingPager(n,total){
+ if(total===1)return ''
+ const prev=n>1?`<a rel="prev" href="${writingUrl(n-1)}">上一页</a>`:'<span>上一页</span>'
+ const next=n<total?`<a rel="next" href="${writingUrl(n+1)}">下一页</a>`:'<span>下一页</span>'
+ const number=i=>i===n?`<span aria-current="page">${i}</span>`:`<a href="${writingUrl(i)}">${i}</a>`
+ const start=Math.max(1,Math.min(n-1,total-4)),end=Math.min(total,Math.max(n+1,5))
+ const numbers=[]
+ if(start>1)numbers.push(number(1))
+ if(start>2)numbers.push('…')
+ for(let i=start;i<=end;i++)numbers.push(number(i))
+ if(end<total-1)numbers.push('…')
+ if(end<total)numbers.push(number(total))
+ return `<nav class="pager" aria-label="文章分页">${prev} <div>${numbers.join(' ')}</div> <small hidden>${n} / ${total}</small> ${next}</nav>`
+}
 const sketches=[
  'M2 19h20M3 16l6-8 6 8m-2-3 3-4 5 7M16 4a2 2 0 1 0 .1 0',
  'M5 21h14M10 21V15Q4 15 4 10V8a1.5 1.5 0 0 1 3 0v2q0 2 3 2V5a2 2 0 0 1 4 0v5q3 0 3-2V6a1.5 1.5 0 0 1 3 0v2q0 5-6 5v8',
@@ -135,7 +151,8 @@ function build(changed,preview,before){
   const excerpt=(post?.body||s.intro).replace(/!\[[^\]]*\]\([^)]*\)|[#*_>]/g,'').replace(/\s+/g,' ').slice(0,150),desc=h(excerpt)
   const canonical=s.url?`<link rel="canonical" href="${h(s.url+url)}">`:''
   const meta=seo?`<meta name="description" content="${desc}"><meta property="og:title" content="${h(full)}"><meta property="og:description" content="${desc}"><meta property="og:type" content="${post?'article':'website'}"><meta property="og:url" content="${h(s.url+url)}"><meta name="twitter:card" content="summary_large_image">${share?'<meta property="og:image" content="'+h(new URL(share,s.url).href)+'">':''}${canonical}${post?'<script type="application/ld+json">'+JSON.stringify({'@context':'https://schema.org','@type':'BlogPosting',headline:title,description:excerpt,datePublished:post.date,author:{'@type':'Person',name:s.author},url:s.url+path(post)}).replaceAll('<','\\u003c')+'</script>':''}`:''
-  const slots={...Object.fromEntries(Object.entries(theme.settings).map(([k,v])=>[k,h(v)])),title:h(s.name),author:h(s.author),year:new Date().getFullYear(),nav:menu.replace('href="'+url+'"','aria-current="page" href="'+url+'"'),content}
+  const active=url.startsWith('/writing/')?'/writing':url
+  const slots={...Object.fromEntries(Object.entries(theme.settings).map(([k,v])=>[k,h(v)])),title:h(s.name),author:h(s.author),year:new Date().getFullYear(),nav:menu.replace('href="'+active+'"','aria-current="page" href="'+active+'"'),content}
   const body=(url=='/'?theme.layout:inner).replace(/{{([\w-]+)}}/g,(_,k)=>Object.hasOwn(slots,k)?slots[k]:'')
   const pixel=has('analytics')?`<img alt="" width="1" height="1" style="position:absolute" src="/api/v1/plugins/analytics/hit?path=${encodeURIComponent(url)}">`:''
   const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(full)}</title>${meta}${hook('render.head',post)}${s.icon?'<link rel="icon" href="'+h(s.icon)+'">':''}${cactus?'<style>'+cssFor(content)+'</style>':'<link rel="stylesheet" href="/theme.css?v='+sha(style).slice(0,12)+'">'}<link rel="alternate" type="application/rss+xml" href="/feed.xml"><body>${body}${hook('render.footer',post)}${pixel}</body></html>`
@@ -149,7 +166,14 @@ function build(changed,preview,before){
  const intro=markdown(s.intro),links=markdown(seo?s.links:s.links.replace(/\[[^\]]*\]\(\/sitemap\.xml\)/g,''))
  const home=page('/','',cactus?`<div class="home"><div class="intro">${intro}</div><div class="social">${links}</div><h2>最近文章<a href="/writing">全部文章 →</a></h2>${archive(writing.slice(0,5),true)}${projects}</div>`:`<div class="home">${intro}${links}<h2><a href="/writing">Writing</a></h2>${archive(writing.slice(0,5))}${projects}</div>`)
  if(preview)return home
- if(!partial||(old&&!old.page)||(now&&!now.page))page('/writing',cactus?'文章':'Writing','<h2>'+(cactus?'文章':'Writing')+'</h2>'+searchBox('')+archive(writing,cactus))
+ if(!partial||(old&&!old.page)||(now&&!now.page)){
+  const title=cactus?'文章':'Writing',total=Math.max(1,Math.ceil(writing.length/writingSize))
+  if(partial)for(const key of next.keys())if(key.startsWith('/writing/'))next.delete(key)
+  for(let n=1;n<=total;n++){
+   const rows=writing.slice((n-1)*writingSize,n*writingSize)
+   page(writingUrl(n),n===1?title:title+' · 第 '+n+' 页','<h2>'+title+'</h2>'+searchBox('')+archive(rows,cactus)+writingPager(n,total))
+  }
+ }
  if(!partial){
   page('/404','页面不存在','<h1>404</h1>'+markdown(s.notFound||'没有找到这篇文章。')+'<a href="/">回到首页</a>')
   next.set('/robots.txt',asset('User-agent: *\nDisallow: /admin/\nDisallow: /api/\n'+(seo?'Sitemap: '+s.url+'/sitemap.xml':''),'text/plain; charset=utf-8'))

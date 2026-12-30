@@ -57,6 +57,8 @@ try{
  assert.match(await page('/'),/class="desert"/)
  assert.doesNotMatch(await page('/writing'),/class="desert"/)
  assert.match(await page('/writing'),/aria-current="page" href="\/writing"/)
+ assert.doesNotMatch(await page('/writing'),/class="pager"/)
+ await page('/writing/2',404)
  assert.match(await page('/'),/class="cat"/)
  assert.match(await page('/theme.css'),/--accent:#161616;--width:760px/)
  await get('/posts',null,401)
@@ -495,6 +497,30 @@ try{
  await del('/posts/'+p.id)
  await post('/import',{posts:[{title:'导入测试',body:'test'}]})
  assert.equal((await get('/posts?q='+encodeURIComponent('导入测试'))).total,1)
+ const articleLinks=html=>Array.from(html.matchAll(/<li><time>[^<]+<\/time><a href="(\/p\/[^"]+)"/g),m=>m[1])
+ const count=(await get('/posts?page=0&live=1')).total
+ await post('/import',{posts:Array.from({length:40-count},(_,i)=>({title:'分页测试 '+i,slug:'writing-'+i,body:'正文',live:true}))})
+ const first=await page('/writing'),second=await page('/writing/2')
+ assert.equal(articleLinks(first).length,20)
+ assert.equal(articleLinks(second).length,20)
+ assert.equal(new Set([...articleLinks(first),...articleLinks(second)]).size,40)
+ assert.match(first,/rel="next" href="\/writing\/2"/)
+ assert.match(second,/rel="prev" href="\/writing"/)
+ assert.match(second,/aria-current="page" href="\/writing"/)
+ assert.match(second,/aria-current="page">2</)
+ assert.match(second,/action="\/search"/)
+ assert.doesNotMatch(second,/rel="next"/)
+ await page('/writing/3',404)
+ const pinnedArticle=await post('/posts',{title:'置顶分页',slug:'pager-pin',body:'正文',pin:true,live:true})
+ assert.equal(articleLinks(await page('/writing'))[0],'/p/pager-pin')
+ assert.deepEqual(articleLinks(await page('/writing/3')),articleLinks(second).slice(-1))
+ assert.match(await page('/sitemap.xml'),/\/writing\/3</)
+ assert.doesNotMatch(await page('/search?q=writing'),/class="pager"/)
+ await del('/posts/'+pinnedArticle.id)
+ await page('/writing/3',404)
+ assert.doesNotMatch(await page('/sitemap.xml'),/\/writing\/3</)
+ assert.equal(await page('/writing/2'),second)
+ console.log('PASS writing pagination, pinned posts and stale page removal')
  // Check SQL projection and payload bounds on a multi-page catalog.
  if(process.env.TEST_SCALE){
   for(let i=0;i<4;i++)await post('/import',{posts:Array.from({length:250},(_,j)=>({title:'scale'+i+'-'+j,body:'z'.repeat(4096),tags:'index big',cat:'load',live:true}))})
@@ -506,7 +532,7 @@ try{
   assert(bytes<8192)
   const sample=data.items[0]
   await patch('/posts/'+sample.id,{title:'rename',cat:'changed',tags:'different'})
-  const pages=['/','/writing','/category/load','/tag/index','/category/changed','/tag/different','/feed.xml','/p/'+sample.slug]
+  const pages=['/','/writing','/writing/2','/writing/26','/writing/52','/category/load','/tag/index','/category/changed','/tag/different','/feed.xml','/p/'+sample.slug]
   const before=await Promise.all(pages.map(u=>page(u))) 
   await post('/rebuild')
   assert.deepEqual(await Promise.all(pages.map(u=>page(u))),before)
